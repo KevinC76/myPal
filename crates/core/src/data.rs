@@ -44,6 +44,12 @@ impl Pal {
         let pong = self.llm.chat("Follow the instruction exactly.", "Reply with exactly the word PONG.", 0.0).await?;
         self.cfg.demo_mode = !pong.to_uppercase().contains("PONG");
         self.apply_schema().await?;
+        // Pattern vectors hold each rule's embedding; refresh them (cheap at one user's scale) so a
+        // changed embedding model or an older vector format never mislinks new mistakes.
+        for p in self.db.query("SELECT id, lang, category, label, description FROM patterns", vec![]).await? {
+            let doc = crate::memory::rule_doc(&p.s("description"), &p.s("label"));
+            self.upsert_pattern_vector(&p.s("id"), &p.s("lang"), &p.s("category"), &doc).await?;
+        }
         self.cfg.save()?;
         Ok(json!({"bootstrapped_meridian": bootstrapped, "embed_dim": dim, "demo_mode": self.cfg.demo_mode}))
     }
@@ -149,8 +155,8 @@ impl Pal {
                 self.db.exec(&sql, row.values().map(to_param).collect()).await?;
                 n += 1;
                 if t == "patterns" {
-                    let v = self.llm.embed(&row.s("label")).await?;
-                    self.db.upsert(PATTERNS, id, &v, json!({"lang": row.s("lang"), "category": row.s("category"), "pattern_id": id})).await?;
+                    let doc = crate::memory::rule_doc(&row.s("description"), &row.s("label"));
+                    self.upsert_pattern_vector(id, &row.s("lang"), &row.s("category"), &doc).await?;
                 }
                 if t == "mistakes" {
                     let m = row_to_mistake(row);

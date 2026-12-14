@@ -234,7 +234,13 @@ impl Pal {
             (v["correct"].as_bool().unwrap_or(false), v["feedback"].as_str().unwrap_or("").to_string())
         } else if d.s("kind") == "fix" {
             // The sentence may hold other mistakes too: pass when this one is fixed.
-            let m = self.db.query("SELECT original, correction FROM mistakes WHERE corrected_sentence = $1 LIMIT 1", vec![expected.clone().into()]).await?;
+            let m = self
+                .db
+                .query(
+                    "SELECT original, correction FROM mistakes WHERE corrected_sentence = $1 AND pattern_id = $2 LIMIT 1",
+                    vec![expected.clone().into(), d.s("pattern_id").into()],
+                )
+                .await?;
             let ok = normalize(response) == normalize(&expected)
                 || m.first().is_some_and(|m| fixed(response, &m.s("original"), &m.s("correction")));
             (ok, if ok { String::new() } else { format!("Expected: {expected}") })

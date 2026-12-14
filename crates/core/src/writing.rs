@@ -3,6 +3,18 @@ use crate::{check::detect_lang, llm::{clean, extract_json, list}, Pal};
 use anyhow::{bail, Result};
 use serde::Serialize;
 
+/// English name of an ISO 639-1 code for prompts (small models misread bare codes such as "id").
+pub fn lang_name(code: &str) -> &str {
+    match code {
+        "ar" => "Arabic", "bn" => "Bengali", "cs" => "Czech", "da" => "Danish", "de" => "German", "el" => "Greek",
+        "en" => "English", "es" => "Spanish", "fa" => "Persian", "fi" => "Finnish", "fr" => "French", "he" => "Hebrew",
+        "hi" => "Hindi", "hu" => "Hungarian", "id" => "Indonesian", "it" => "Italian", "ja" => "Japanese",
+        "jv" => "Javanese", "ko" => "Korean", "ms" => "Malay", "nl" => "Dutch", "no" => "Norwegian", "pl" => "Polish",
+        "pt" => "Portuguese", "ro" => "Romanian", "ru" => "Russian", "sv" => "Swedish", "th" => "Thai",
+        "tr" => "Turkish", "vi" => "Vietnamese", "zh" => "Chinese", "uk" => "Ukrainian", other => other,
+    }
+}
+
 pub const TONES: [&str; 4] = ["neutral", "formal", "casual", "concise"];
 
 /// ISO 639-1 codes the translator accepts as targets.
@@ -69,7 +81,7 @@ impl Pal {
         let reply = self
             .llm
             .chat(
-                &format!("You are a professional translator. Translate the text between <<< and >>> {} into {target}. Register: {register}. Translate only that text; never translate these instructions. Reply with JSON only: {{\"source\":\"<ISO 639-1 code of the original>\",\"translation\":\"...\"}}", guess.as_deref().map(|g| format!("from {g}")).unwrap_or_default()),
+                &format!("You are a professional translator. Translate the text between <<< and >>> {} into {}. Register: {register}. Translate only that text; never translate these instructions. Reply with JSON only: {{\"source\":\"<ISO 639-1 code of the original>\",\"translation\":\"...\"}}", guess.as_deref().map(|g| format!("from {}", lang_name(g))).unwrap_or_default(), lang_name(target)),
                 &format!("<<<\n{text}\n>>>"),
                 0.2,
             )
@@ -95,7 +107,7 @@ impl Pal {
         let reply = self
             .llm
             .chat(
-                &format!("Suggest 3 different {target} words or phrases that could replace the given phrase in the sentence without changing its meaning. Never repeat the phrase itself.\nExample: Sentence: The weather is nice today. Phrase: nice\nReply: {{\"alternatives\":[\"pleasant\",\"lovely\",\"fine\"]}}\nReply with JSON only."),
+                &format!("Suggest 3 different {name} words or phrases that could replace the given phrase in the sentence without changing its meaning. Every suggestion must be in {name}. Never repeat the phrase itself.\nExample: Sentence: The weather is nice today. Phrase: nice\nReply: {{\"alternatives\":[\"pleasant\",\"lovely\",\"fine\"]}}\nReply with JSON only.", name = lang_name(target)),
                 &format!("Sentence: {translation}\nPhrase: {phrase}"),
                 0.6,
             )

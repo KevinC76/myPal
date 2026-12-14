@@ -76,6 +76,7 @@ async fn require_token(State(s): S, req: Request, next: Next) -> Response {
     if given != Some(s.token.as_str()) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "missing or wrong x-mypal-token"}))).into_response();
     }
+    s.refresh_config().await;
     next.run(req).await
 }
 
@@ -276,6 +277,8 @@ async fn set_config(State(s): S, Json(b): Json<serde_json::Map<String, Value>>) 
     })();
     if res.is_ok() {
         pal.reload();
+        *s.cfg_seen.lock().unwrap() =
+            std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok();
     }
     ok(res.map(|_| pal.cfg.clone()))
 }

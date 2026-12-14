@@ -24,11 +24,12 @@ pub fn list(reply: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The first complete JSON object in the reply (models sometimes repeat the object or add prose).
 pub fn extract_json(reply: &str) -> Option<Value> {
     let s = clean(reply);
-    let start = s.find('{')?;
-    let end = s.rfind('}')?;
-    serde_json::from_str(s.get(start..=end)?).ok()
+    s.match_indices('{').find_map(|(i, _)| {
+        serde_json::Deserializer::from_str(&s[i..]).into_iter::<Value>().next()?.ok().filter(Value::is_object)
+    })
 }
 
 #[cfg(test)]
@@ -41,6 +42,8 @@ mod tests {
         assert_eq!(extract_json(r).unwrap()["a"][1]["b"], 2);
         assert!(extract_json("no json here").is_none());
         assert!(extract_json("{broken").is_none());
+        let twice = "{\"x\":[\"a\"]}\n```json\n{\"x\":[\"b\"]}";
+        assert_eq!(extract_json(twice).unwrap()["x"][0], "a");
         assert_eq!(list("</think>\n1. send\n- dispatch\n", "x"), ["send", "dispatch"]);
         assert_eq!(list(r#"{"x":["a"," b "]}"#, "x"), ["a", "b"]);
         assert_eq!(clean("</think>\n\nLast night."), "Last night.");

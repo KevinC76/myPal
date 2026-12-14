@@ -43,6 +43,17 @@ fn is_offline(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout()))
 }
 
+/// Qwen3-style instruction prefix: rule matching needs it to beat word overlap.
+pub fn rule_query(text: &str) -> String {
+    format!("Instruct: Match a writing mistake to the grammar rule it breaks\nQuery: {text}")
+}
+
+/// What a pattern's vector encodes: its rule plus the words of its first mistake, so one badly
+/// worded description cannot pull unrelated mistakes in.
+pub fn rule_doc(description: &str, label: &str) -> String {
+    format!("{description} Example: {label}")
+}
+
 pub fn pattern_key(category: &str, original: &str, correction: &str) -> String {
     format!("{category}: {original} -> {correction}")
 }
@@ -99,59 +110,67 @@ impl Pal {
             .await
     }
 
-    /// Nearest pattern of the same language and category above the threshold, else a new one (F2-AC2).
+    /// Link a mistake to its pattern (F2-AC2): the same wrong/right pair joins its pattern; otherwise
+    /// the mistake joins the pattern whose *rule* it matches (embedding of "wrong -> right: why" against
+    /// each pattern's rule description), when that match is clear; else it starts a new pattern.
     async fn link_pattern(&self, m: &Mistake) -> Result<String> {
-        let key = pattern_key(&m.category, &m.original, &m.correction);
-        let v = self.llm.embed(&key).await?;
-        let hits = self.db.search(PATTERNS, &v, 5, json!({"lang": m.lang, "category": m.category})).await?;
-        if let Some(h) = hits.first().filter(|h| h.score >= self.cfg.pattern_threshold) {
-            return Ok(h.id.clone());
+        let same = self
+            .db
+            .query(
+                "SELECT pattern_id FROM mistakes WHERE original = $1 AND correction = $2 AND lang = $3 AND pattern_id <> '' LIMIT 1",
+                vec![m.original.clone().into(), m.correction.clone().into(), m.lang.clone().into()],
+            )
+            .await?;
+        if let Some(r) = same.first() {
+            return Ok(r.s("pattern_id"));
         }
-        // Not the same words: ask whether it breaks the same rule as a nearby pattern (car->cars, cat->cats).
-        if let Some(id) = self.same_rule(m, &hits).await.unwrap_or(None) {
-            return Ok(id);
+        let q = self.llm.embed(&rule_query(&format!("{} -> {}: {}", m.original, m.correction, m.explanation))).await?;
+        // Embeddings alone confuse near rules and the small model says "yes" too easily, so: a very
+        // close rule joins directly; a plausible one (>= threshold) must also be confirmed by the model.
+        let hits = self.db.search(PATTERNS, &q, 3, json!({"lang": m.lang})).await?;
+        for h in hits.iter().filter(|h| h.score >= self.cfg.pattern_threshold) {
+            if h.score >= 0.82 || self.same_rule(m, &h.id).await.unwrap_or(false) {
+                return Ok(h.id.clone());
+            }
         }
         let id = new_id();
+        let key = pattern_key(&m.category, &m.original, &m.correction);
         let description = self.describe_pattern(m).await.unwrap_or_else(|_| key.clone());
         self.db
             .exec(
                 "INSERT INTO patterns (id, lang, category, label, description, created, suppressed) VALUES ($1,$2,$3,$4,$5,$6,0)",
-                vec![id.clone().into(), m.lang.clone().into(), m.category.clone().into(), key.into(),
-                     description.into(), now().into()],
+                vec![id.clone().into(), m.lang.clone().into(), m.category.clone().into(), key.clone().into(),
+                     description.clone().into(), now().into()],
             )
             .await?;
-        self.db.upsert(PATTERNS, &id, &v, json!({"lang": m.lang, "category": m.category, "pattern_id": id})).await?;
+        self.upsert_pattern_vector(&id, &m.lang, &m.category, &rule_doc(&description, &key)).await?;
         Ok(id)
     }
 
-    async fn same_rule(&self, m: &Mistake, hits: &[crate::chiron::Hit]) -> Result<Option<String>> {
-        let ids: Vec<String> = hits.iter().filter(|h| h.score >= 0.5).map(|h| h.id.clone()).collect();
-        if ids.is_empty() {
-            return Ok(None);
-        }
-        let mut rules = vec![];
-        for id in &ids {
-            let r = self.db.query("SELECT description FROM patterns WHERE id = $1", vec![id.clone().into()]).await?;
-            rules.push(r.first().map(|r| r.s("description")).unwrap_or_default());
-        }
-        let listing: String = rules.iter().enumerate().map(|(i, d)| format!("{}. {d}\n", i + 1)).collect();
+    async fn same_rule(&self, m: &Mistake, pattern_id: &str) -> Result<bool> {
+        let r = self.db.query("SELECT description FROM patterns WHERE id = $1", vec![pattern_id.into()]).await?;
+        let Some(rule) = r.first().map(|r| r.s("description")) else { return Ok(false) };
         let reply = self
             .llm
             .chat(
-                "You group writing mistakes by the rule they break. Reply with JSON only: {\"rule\": <number of the rule this mistake breaks, or 0 if none fits>}",
-                &format!("Mistake: \"{}\" should be \"{}\" in: {}\nWhy: {}\nRules:\n{listing}", m.original, m.correction, m.sentence, m.explanation),
+                "You decide whether a writing mistake is an instance of a grammar or spelling rule. Answer with JSON only: {\"same_rule\": true} or {\"same_rule\": false}.",
+                &format!("Mistake: \"{}\" should be \"{}\" in: {}\nRule: {rule}\nIs this mistake an instance of this rule?", m.original, m.correction, m.sentence),
                 0.0,
             )
             .await?;
-        let n = extract_json(&reply).and_then(|v| v["rule"].as_u64()).unwrap_or(0) as usize;
-        Ok((1..=ids.len()).contains(&n).then(|| ids[n - 1].clone()))
+        Ok(extract_json(&reply).and_then(|v| v["same_rule"].as_bool()).unwrap_or(false))
+    }
+
+    pub(crate) async fn upsert_pattern_vector(&self, id: &str, lang: &str, category: &str, description: &str) -> Result<()> {
+        let v = self.llm.embed(&rule_query(description)).await?;
+        self.db.upsert(PATTERNS, id, &v, json!({"lang": lang, "category": category, "pattern_id": id})).await
     }
 
     async fn describe_pattern(&self, m: &Mistake) -> Result<String> {
         let reply = self
             .llm
             .chat(
-                "You name recurring writing mistakes. Reply with JSON only: {\"description\":\"<one plain sentence naming the general rule, not this exact sentence>\"}",
+                "You name the general grammar or spelling rule a writing mistake breaks, in one plain sentence, in English. Examples: go -> goes (\"He go home\") is \"Verbs take -s with he, she or it in the present tense.\"; recieved -> received is \"Spelling: i before e except after c.\"; cat -> cats (\"two cat\") is \"Nouns are plural after a number above one.\"; kepasar -> ke pasar is \"The preposition ke is written apart from the noun.\" Reply with JSON only: {\"description\":\"...\"}",
                 &format!("Language: {}\nCategory: {}\nWrong: {}\nRight: {}\nWhy: {}", m.lang, m.category, m.original, m.correction, m.explanation),
                 0.2,
             )

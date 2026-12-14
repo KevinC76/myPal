@@ -17,6 +17,24 @@ pub struct Shared {
     pub ui_dir: PathBuf,
     pub ui: Mutex<UiState>,
     pub inflight: AtomicUsize,
+    /// mtime of config.json when last loaded: another process (`mypal config set`) may change it.
+    pub cfg_seen: Mutex<Option<std::time::SystemTime>>,
+}
+
+impl Shared {
+    /// Reload settings if config.json changed since we last read it (cheap: one stat call).
+    pub async fn refresh_config(&self) {
+        let now = std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok();
+        if *self.cfg_seen.lock().unwrap() == now {
+            return;
+        }
+        if let Ok(cfg) = mypal_core::config::Config::load() {
+            let mut pal = self.pal.write().await;
+            pal.cfg = cfg;
+            pal.reload();
+        }
+        *self.cfg_seen.lock().unwrap() = now;
+    }
 }
 
 /// Results handed from async tasks to the main (AppKit) thread, which polls them.
@@ -91,6 +109,7 @@ fn main() -> anyhow::Result<()> {
         ui_dir: ui_dir(),
         ui: Mutex::new(UiState { status_line: "Starting…".into(), ..Default::default() }),
         inflight: AtomicUsize::new(0),
+        cfg_seen: Mutex::new(std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok()),
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let port: u16 = std::env::var("MYPAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7410);
@@ -110,19 +129,8 @@ fn main() -> anyhow::Result<()> {
 
 /// Stack health for the menu bar (F8-AC2), and delivery of the offline queue (F2-AC3).
 async fn health_loop(s: Arc<Shared>) {
-    let modified = || std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok();
-    let mut seen = modified();
     loop {
-        // `mypal config set` (or another process) changed the settings: pick them up.
-        let now = modified();
-        if now != seen {
-            seen = now;
-            if let Ok(cfg) = mypal_core::config::Config::load() {
-                let mut pal = s.pal.write().await;
-                pal.cfg = cfg;
-                pal.reload();
-            }
-        }
+        s.refresh_config().await;
         let st = s.pal.read().await.status().await;
         let chiron = st["chirondb"]["ok"] == true;
         let meridian = st["meridian"]["ok"] == true;

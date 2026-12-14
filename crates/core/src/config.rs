@@ -24,7 +24,7 @@ pub struct Config {
     pub denylist: Vec<String>,
     pub debounce_ms: u64,
     pub paused: bool,
-    /// Cosine similarity at which a new mistake joins an existing pattern.
+    /// Rule similarity from which the model is asked whether a mistake joins a pattern (0.82+ joins directly).
     pub pattern_threshold: f32,
 }
 
@@ -56,7 +56,7 @@ impl Default for Config {
             .collect(),
             debounce_ms: 800,
             paused: false,
-            pattern_threshold: 0.82,
+            pattern_threshold: 0.70,
         }
     }
 }
