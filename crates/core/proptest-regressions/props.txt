@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 42dd3a02cb807ab5df02ced581d9e3f31b1d356d8bd95a8dca870e29cf446820 # shrinks to s = "a ?"
+cc 187db403153c4fff0c1d00aacd224eef5975a0955ae35fc020e62ee4df5b9d9b # shrinks to input = "a a a a a a a a a a. a ", picks = [(9, 2, "", 0)]
+cc 575f8d30e04fef82e96e7e073ec04ebd801399a8d395ee6b3615c5fcc78b743a # shrinks to input = "a. a ", picks = [(0, 2, "", 1)], enabled = ["grammar"]
+cc 133bb304a5b90c7db2b9d2ead09ffd1abcbc66c451d91edc529a3f69b37411e8 # shrinks to input = "a a a has a ", picks = [(12, 2, "an has", 0)]
+cc fcd053d95d647a69369f3806ccb909d6e60b547dcfeb88c8a8bf297131739523 # shrinks to pre = "", post = "", o = "io", c = "ioa"

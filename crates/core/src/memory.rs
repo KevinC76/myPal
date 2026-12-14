@@ -72,7 +72,7 @@ impl Pal {
     async fn record_at(&self, span: &Span, app: &str, outcome: &str, ts: i64, corrected: Option<&str>) -> Result<Mistake> {
         // By default only this mistake's fix: other spans may be dismissed as false alarms.
         let corrected_sentence =
-            corrected.map(str::to_string).unwrap_or_else(|| span.sentence.replacen(&span.original, &span.correction, 1));
+            corrected.map(str::to_string).unwrap_or_else(|| crate::check::fix_one(&span.sentence, span));
         let mut m = Mistake {
             id: new_id(),
             ts,

@@ -74,8 +74,13 @@ impl Pal {
             Err(e) => json!({"ok": false, "error": e.to_string(), "fix": "docker compose up -d meridian"}),
         };
         let mut counts = Map::new();
-        for t in ["mistakes", "patterns", "goals"] {
-            if let Ok(r) = self.db.query(&format!("SELECT COUNT(*) AS n FROM {t}"), vec![]).await {
+        // Patterns as `patterns --all` lists them: those with at least one remembered mistake.
+        for (t, sql) in [
+            ("mistakes", "SELECT COUNT(*) AS n FROM mistakes"),
+            ("patterns", "SELECT COUNT(DISTINCT pattern_id) AS n FROM mistakes WHERE outcome <> 'dismissed'"),
+            ("goals", "SELECT COUNT(*) AS n FROM goals"),
+        ] {
+            if let Ok(r) = self.db.query(sql, vec![]).await {
                 counts.insert(t.into(), r.first().map(|r| r.i("n")).unwrap_or(0).into());
             }
         }
@@ -140,7 +145,7 @@ impl Pal {
     /// current embedding model, so data moves between bundled and remote mode.
     pub async fn import(&self, data: &Value) -> Result<usize> {
         if data["format"] != "mypal-export-1" {
-            bail!("not a myPal export");
+            crate::user_bail!("not a myPal export");
         }
         let mut n = 0;
         for (t, _) in TABLES {

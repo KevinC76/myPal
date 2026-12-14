@@ -26,7 +26,10 @@ fn bad(msg: String) -> R {
 
 fn ok<T: serde::Serialize>(v: anyhow::Result<T>) -> R {
     v.map(|v| Json(serde_json::to_value(v).unwrap_or(Value::Null)))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("{e:#}")}))))
+        .map_err(|e| {
+            let code = if e.is::<mypal_core::UserError>() { StatusCode::BAD_REQUEST } else { StatusCode::INTERNAL_SERVER_ERROR };
+            (code, Json(json!({"error": format!("{e:#}")})))
+        })
 }
 
 pub fn router(shared: Arc<Shared>) -> Router {
@@ -136,7 +139,9 @@ struct Rec {
 }
 
 async fn record(State(s): S, Json(b): Json<Rec>) -> R {
-    ok(s.pal.read().await.record_or_queue(&b.span, &b.app, &b.outcome).await)
+    ok(s.pal.read().await.record_or_queue(&b.span, &b.app, &b.outcome).await.map(|m| {
+        m.map_or(json!({"queued": true}), |m| serde_json::to_value(m).unwrap_or_default())
+    }))
 }
 
 #[derive(Deserialize)]
@@ -216,6 +221,9 @@ struct Alt {
 }
 
 async fn alternatives(State(s): S, Json(b): Json<Alt>) -> R {
+    if b.phrase.trim().is_empty() || !b.translation.to_lowercase().contains(&b.phrase.trim().to_lowercase()) {
+        return bad(format!("\"{}\" is not part of the translation", b.phrase));
+    }
     ok(s.pal.read().await.alternatives(&b.phrase, &b.translation, &b.to).await)
 }
 
@@ -280,7 +288,16 @@ async fn set_config(State(s): S, Json(b): Json<serde_json::Map<String, Value>>) 
         *s.cfg_seen.lock().unwrap() =
             std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok();
     }
-    ok(res.map(|_| pal.cfg.clone()))
+    match res {
+        Ok(()) => ok(Ok(pal.cfg.clone())),
+        Err(e) => {
+            // Drop settings applied before the bad one: nothing was saved, so go back to the file.
+            if let Ok(c) = mypal_core::config::Config::load() {
+                pal.cfg = c;
+            }
+            bad(format!("{e:#}")) // a bad setting is the caller's mistake: 400, not 500
+        }
+    }
 }
 
 #[derive(Deserialize)]

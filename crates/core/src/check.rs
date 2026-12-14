@@ -16,12 +16,15 @@ pub struct Span {
     pub language: String,
     /// The sentence containing the mistake (what gets stored, never the whole document).
     pub sentence: String,
+    /// UTF-16 offset of `original` inside `sentence` (0 in queue entries written before it existed).
+    #[serde(default)]
+    pub at: usize,
 }
 
 const SYSTEM: &str = r#"You are a careful proofreader for any language. List every real mistake: spelling, grammar (tense, agreement, articles, plurals), word_choice, punctuation, style. Each mistake is the SHORTEST exact substring of the text that is wrong, plus its replacement. Never return a whole sentence. Never flag correct text. Never translate: corrections stay in the text's own language.
 Reply with JSON only.
 Example text: "He have two cat and he dont like they."
-Example reply: {"language":"en","mistakes":[{"original":"have","correction":"has","category":"grammar","explanation":"Third person singular takes 'has'."},{"original":"cat","correction":"cats","category":"grammar","explanation":"Plural after 'two'."},{"original":"dont","correction":"doesn't","category":"spelling","explanation":"Contraction needs an apostrophe; third person uses 'doesn't'."},{"original":"they","correction":"them","category":"grammar","explanation":"Object pronoun after a verb."}]}
+Example reply: {"language":"en","mistakes":[{"original":"have","correction":"has","category":"grammar","explanation":"Third person singular takes 'has'."},{"original":"cat","correction":"cats","category":"grammar","explanation":"Plural after 'two'."},{"original":"dont","correction":"doesn't","category":"grammar","explanation":"Third person singular takes 'doesn't'."},{"original":"they","correction":"them","category":"grammar","explanation":"Object pronoun after a verb."}]}
 Example text: "Saya pergi kepasar karna ibu bilang dimana tokonya."
 Example reply: {"language":"id","mistakes":[{"original":"kepasar","correction":"ke pasar","category":"spelling","explanation":"Kata depan 'ke' ditulis terpisah."},{"original":"karna","correction":"karena","category":"spelling","explanation":"Ejaan baku adalah 'karena'."},{"original":"dimana","correction":"di mana","category":"spelling","explanation":"Kata depan 'di' ditulis terpisah."}]}
 If there are no mistakes reply {"language":"<code>","mistakes":[]}."#;
@@ -138,13 +141,21 @@ pub fn ignore_key(original: &str, correction: &str) -> String {
     format!("{}\u{1f}{}", original.to_lowercase(), correction.to_lowercase())
 }
 
+/// `sentence` with this span's mistake fixed at its own position (falls back to the first match
+/// for spans without a valid `at`).
+pub fn fix_one(sentence: &str, s: &Span) -> String {
+    let b = sentence.char_indices().map(|(i, _)| i).chain([sentence.len()]).find(|&i| text::utf16_at(sentence, i) == s.at);
+    match b.filter(|&b| sentence[b..].starts_with(&s.original)) {
+        Some(b) => format!("{}{}{}", &sentence[..b], s.correction, &sentence[b + s.original.len()..]),
+        None => sentence.replacen(&s.original, &s.correction, 1),
+    }
+}
+
 /// `sentence` with every span located in it fixed (for recording a whole check at once).
 pub fn fix_all(sentence: &str, spans: &[Span]) -> String {
-    let mut out = sentence.to_string();
-    for s in spans.iter().filter(|s| s.sentence == sentence) {
-        out = out.replacen(&s.original, &s.correction, 1);
-    }
-    out
+    let mut mine: Vec<&Span> = spans.iter().filter(|s| s.sentence == sentence).collect();
+    mine.sort_by_key(|s| std::cmp::Reverse(s.at)); // right to left keeps earlier offsets valid
+    mine.into_iter().fold(sentence.to_string(), |out, s| fix_one(&out, s))
 }
 
 /// Validate the model's reply against the real text. Pure, so it is unit-tested.
@@ -162,9 +173,6 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
             category = "grammar".into();
         }
         if original.is_empty() || original == correction || !enabled.contains(&category) {
-            continue;
-        }
-        if ignored.contains(&original.to_lowercase()) || ignored.contains(&ignore_key(original, correction)) {
             continue;
         }
         // Locate the first occurrence not already claimed by an earlier span.
@@ -187,9 +195,14 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
         if original.split_whitespace().count() > MAX_WORDS || original == correction {
             continue;
         }
+        // Feedback is stored as the narrowed pair the user saw, so compare after narrowing.
+        if ignored.contains(&original.to_lowercase()) || ignored.contains(&ignore_key(original, &correction)) {
+            continue;
+        }
         let (a, b) = (a0 + off, a0 + off + original.len());
+        // A "mistake" across a sentence boundary cannot be stored with its sentence: drop it.
+        let Some(&(s0, sentence)) = sentences.iter().rev().find(|(s, _)| *s <= a).filter(|(s, t)| b <= s + t.len()) else { continue };
         used.push((a, b));
-        let sentence = sentences.iter().rev().find(|(s, _)| *s <= a).map_or(input, |(_, s)| *s).to_string();
         out.push(Span {
             offset: text::utf16_at(input, a),
             length: text::utf16_len(original),
@@ -198,7 +211,8 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
             category,
             explanation: m["explanation"].as_str().unwrap_or("").trim().into(),
             language: lang.clone(),
-            sentence,
+            sentence: sentence.into(),
+            at: text::utf16_at(input, a) - text::utf16_at(input, s0),
         });
     }
     out

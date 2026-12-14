@@ -65,9 +65,13 @@ Without a provider Meridian answers from its mock provider and the app shows **d
 ## Tests
 
 ```bash
-cargo test                 # unit tests (span validation, sentence splitting, JSON extraction, …)
+cargo test                 # unit + property tests (span validation, offsets, JSON extraction, grading, …)
+PROPTEST_CASES=1000000 cargo test --release props   # long property run
 scripts/smoke.sh           # the compose stack: ChironDB SQL/vector/hybrid, Meridian end to end
+make diff                  # differential: CLI vs local API on the same data, export/import round trip
+make ui-e2e                # every view of the app in headless Chrome against the real agent
 make e2e                   # the agent in TextEdit: underline, card, Accept, Dismiss, Improve
+make bundle                # target/debug/bundle/macos/myPal.app with the agent and UI inside
 CLAUDE_CONFIG_DIR=~/.claude make claude-test   # every feature, tested by Claude Code
 ```
 
@@ -93,9 +97,14 @@ once as tokens in `app/src/styles/tokens.css`:
 ## Status
 
 Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
-Unit tests, the stack smoke test (21/21) and the agent end-to-end test (10/10) pass; the
-acceptance test by Claude Code passes 26 of 31 criteria with 5 partial and none failing, the
-partial ones being model quality (translation, pattern grouping). Reports are in
+The test results:
+
+- unit and property tests: 24/24, with the properties also run at a million cases each;
+- the CLI-vs-API differential test: 31/31;
+- the UI end-to-end test: 14/14;
+- the stack smoke test: 21/21;
+- the agent end-to-end test in TextEdit;
+- the latest acceptance test by Claude Code: 35 of 43 criteria pass, 8 partial and none failing. The partial ones are model quality: pattern grouping, goal relevance, translation alternatives. Reports are in
 [tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
 install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
 repository), testing on a test host, and the license files for publishing.

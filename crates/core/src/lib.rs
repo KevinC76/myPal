@@ -16,12 +16,33 @@ mod memory;
 mod patterns;
 pub mod writing;
 
-pub use check::{fix_all, Span};
+pub use check::{fix_all, fix_one, Span};
+
+#[cfg(test)]
+mod props;
 pub use goals::{Drill, Goal};
 pub use memory::Mistake;
 pub use patterns::{Example, PatternStat};
 
 use anyhow::Result;
+
+/// An error caused by the caller's input (a bad value, an unknown id): the local API answers 400.
+#[derive(Debug)]
+pub struct UserError(pub String);
+
+impl std::fmt::Display for UserError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UserError {}
+
+/// `bail!` for a [`UserError`].
+#[macro_export]
+macro_rules! user_bail {
+    ($($t:tt)*) => { return Err($crate::UserError(format!($($t)*)).into()) };
+}
 
 /// The app: configuration plus clients for both backends.
 pub struct Pal {

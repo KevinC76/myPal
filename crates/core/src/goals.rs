@@ -1,6 +1,6 @@
 //! F6 goal mode: goals, drills built from the user's own mistakes, spaced review, progress.
 use crate::{chiron::RowExt, llm::extract_json, new_id, now, Pal};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -50,12 +50,14 @@ const DAY: i64 = 86_400;
 
 /// `response` uses `correction` and no longer contains `original` as a word.
 pub fn fixed(response: &str, original: &str, correction: &str) -> bool {
-    let words: Vec<String> = response.split(|c: char| !c.is_alphanumeric() && c != '\'').map(|w| w.to_lowercase()).collect();
-    let has = |phrase: &str| {
-        let p: Vec<String> = phrase.split_whitespace().map(|w| w.to_lowercase()).collect();
-        !p.is_empty() && words.windows(p.len()).any(|w| w == p.as_slice())
+    let toks = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).map(str::to_lowercase).collect() };
+    let has = |hay: &[String], phrase: &str| {
+        let p = toks(phrase);
+        !p.is_empty() && hay.windows(p.len()).any(|w| w == p.as_slice())
     };
-    has(correction) && (correction.to_lowercase().contains(&original.to_lowercase()) || !has(original))
+    let words = toks(response);
+    // An insertion fix ("I" -> "I really") contains the original words: then only the fix must be there.
+    has(&words, correction) && (has(&toks(correction), original) || !has(&words, original))
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
@@ -69,7 +71,7 @@ pub fn normalize(s: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .trim_end_matches(['.', '!', '?', '。'])
+        .trim_end_matches(|c: char| c.is_whitespace() || ['.', '!', '?', '。'].contains(&c))
         .to_string()
 }
 
@@ -157,8 +159,16 @@ impl Pal {
             .collect())
     }
 
+    async fn goal_exists(&self, goal_id: &str) -> Result<()> {
+        if self.db.query("SELECT id FROM goals WHERE id = $1", vec![goal_id.into()]).await?.is_empty() {
+            crate::user_bail!("no goal {goal_id}");
+        }
+        Ok(())
+    }
+
     /// Up to `n` drills for patterns due for review, built from the user's own mistakes.
     pub async fn drills(&self, goal_id: &str, n: usize) -> Result<Vec<Drill>> {
+        self.goal_exists(goal_id).await?;
         let due = self
             .db
             .query("SELECT pattern_id FROM goal_patterns WHERE goal_id = $1 AND due <= $2 ORDER BY due", vec![goal_id.into(), now().into()])
@@ -216,9 +226,9 @@ impl Pal {
     /// Grade an answer and reschedule the pattern: pass doubles the interval, fail resets it (F6-AC3).
     pub async fn answer(&self, drill_id: &str, response: &str) -> Result<DrillResult> {
         let rows = self.db.query("SELECT * FROM drills WHERE id = $1", vec![drill_id.into()]).await?;
-        let Some(d) = rows.first() else { bail!("no drill {drill_id}") };
+        let Some(d) = rows.first() else { crate::user_bail!("no drill {drill_id}") };
         if d.i("result") >= 0 {
-            bail!("drill {drill_id} was already answered");
+            crate::user_bail!("drill {drill_id} was already answered");
         }
         let expected = d.s("answer");
         let (correct, feedback) = if d.s("kind") == "rewrite" {
@@ -263,6 +273,7 @@ impl Pal {
 
     /// Drill results and the real-world trend for each goal pattern (F6-AC4).
     pub async fn progress(&self, goal_id: &str) -> Result<Vec<PatternProgress>> {
+        self.goal_exists(goal_id).await?;
         let t = now();
         let mut out = vec![];
         for link in self.db.query("SELECT * FROM goal_patterns WHERE goal_id = $1", vec![goal_id.into()]).await? {

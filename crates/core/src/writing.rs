@@ -35,7 +35,7 @@ impl Pal {
     /// 2–3 rewrites of a sentence, or alternatives for a single word, in a tone (F4-AC1/2).
     pub async fn improve(&self, text: &str, tone: &str) -> Result<Vec<String>> {
         if !TONES.contains(&tone) {
-            bail!("tone must be one of {}", TONES.join(", "));
+            crate::user_bail!("tone must be one of {}", TONES.join(", "));
         }
         let word = !text.trim().contains(char::is_whitespace);
         let task = if word {
@@ -53,6 +53,13 @@ impl Pal {
             .await?;
         let mut out = list(&reply, "rewrites");
         out.retain(|r| r != text.trim());
+        if tone == "concise" && !word {
+            let n = text.trim().chars().count();
+            let shorter: Vec<String> = out.iter().filter(|r| r.chars().count() < n).cloned().collect();
+            if !shorter.is_empty() {
+                out = shorter;
+            }
+        }
         out.truncate(3);
         if out.is_empty() {
             bail!("the model returned no usable rewrites");
@@ -63,10 +70,10 @@ impl Pal {
     /// Translate with automatic source detection and a formality setting (F5-AC1/2).
     pub async fn translate(&self, text: &str, target: &str, formality: &str) -> Result<Translation> {
         if !LANGS.contains(&target) && target != "zh" && target != "uk" {
-            bail!("unsupported target language {target}: use an ISO 639-1 code such as en, id, ja");
+            crate::user_bail!("unsupported target language {target}: use an ISO 639-1 code such as en, id, ja");
         }
         if !["default", "formal", "informal"].contains(&formality) {
-            bail!("formality must be default, formal or informal");
+            crate::user_bail!("formality must be default, formal or informal");
         }
         // Short text fools detection: trust whatlang only when it is confident, else the model says.
         let guess = whatlang::detect(text)
@@ -104,6 +111,9 @@ impl Pal {
 
     /// Alternatives for a word or phrase inside a translation (F5-AC3).
     pub async fn alternatives(&self, phrase: &str, translation: &str, target: &str) -> Result<Vec<String>> {
+        if phrase.trim().is_empty() || !translation.to_lowercase().contains(&phrase.trim().to_lowercase()) {
+            crate::user_bail!("\"{phrase}\" is not part of the translation");
+        }
         let reply = self
             .llm
             .chat(
@@ -115,7 +125,8 @@ impl Pal {
         let mut out = list(&reply, "alternatives");
         let max_words = phrase.split_whitespace().count() + 2;
         out.retain(|a| {
-            !a.eq_ignore_ascii_case(phrase)
+            // "new" -> "newspaper": a suggestion built on the phrase itself is not an alternative.
+            !a.to_lowercase().contains(&phrase.trim().to_lowercase())
                 && !["pleasant", "lovely", "fine"].contains(&a.as_str())
                 && a.split_whitespace().count() <= max_words
         });

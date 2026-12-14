@@ -1,0 +1,164 @@
+// UI end-to-end: drives every view of the built app (app/dist) in headless Chrome against a real
+// headless agent, stack and LLM. Fails on any failed step or page error. Data it creates (mistakes,
+// dismissals, patterns) is deleted at the end.
+//
+//   npm --prefix app run build && node tests/ui-e2e.mjs      (needs Google Chrome, `make build`)
+import { chromium } from '../app/node_modules/playwright-core/index.mjs'
+import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const HOME = process.env.MYPAL_HOME ?? join(homedir(), 'Library/Application Support/mypal')
+const PORT = 7424
+const BASE = `http://127.0.0.1:${PORT}`
+const LLM = { timeout: 120_000 } // local model: checks and rewrites take seconds
+let passed = 0, failed = 0
+
+const agent = spawn(join(ROOT, 'target/debug/mypal-agent'), { env: { ...process.env, MYPAL_HEADLESS: '1', MYPAL_PORT: String(PORT) }, stdio: 'ignore' })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let token = ''
+for (let i = 0; i < 50 && !token; i++) {
+  await sleep(200)
+  try { token = readFileSync(join(HOME, 'api-token'), 'utf8').trim(); await fetch(`${BASE}/api/status`, { headers: { 'x-mypal-token': token } }) } catch { token = '' }
+}
+const api = (path, body) => fetch(`${BASE}/api${path}`, {
+  method: body ? 'POST' : 'GET', headers: { 'x-mypal-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body),
+}).then((r) => r.json())
+
+const before = { mistakes: new Set((await api('/mistakes?limit=100000')).map((m) => m.id)), patterns: new Set((await api('/patterns?all=true')).map((p) => p.id)) }
+const cfg0 = await api('/config')
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+const errors = []
+page.on('pageerror', (e) => errors.push(e.message))
+page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+
+async function step(name, fn) {
+  try { await fn(); passed++; console.log(`PASS  ${name}`) } catch (e) { failed++; console.log(`FAIL  ${name}: ${e.message.split('\n')[0]}`) }
+}
+const expect = (ok, msg) => { if (!ok) throw new Error(msg) }
+
+try {
+  await step('mistakes: ledger loads', async () => {
+    await page.goto(`${BASE}/#/mistakes`)
+    await page.getByRole('heading', { name: 'Your recurring mistakes' }).waitFor()
+    await page.locator('.ledger > li, .state').first().waitFor()
+    expect(await page.locator('.ledger > li').count() > 0, 'no patterns shown')
+  })
+  await step('mistakes: examples of correct use', async () => {
+    await page.getByRole('button', { name: 'Examples' }).first().click()
+    await page.locator('.examples__list li, .examples .error-text').first().waitFor(LLM)
+    expect(await page.locator('.examples__list li').count() > 0, 'no examples')
+  })
+  await step('mistakes: not a mistake, then flag again', async () => {
+    const first = page.locator('.ledger > li').first()
+    const id = (await api('/patterns'))[0].id
+    await first.getByRole('button', { name: 'Not a mistake' }).click()
+    await page.getByRole('button', { name: 'Undo' }).waitFor()
+    expect((await api('/patterns?all=true')).find((p) => p.id === id)?.suppressed, 'pattern not suppressed')
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await page.waitForTimeout(500)
+    expect(!(await api('/patterns?all=true')).find((p) => p.id === id)?.suppressed, 'undo did not restore')
+  })
+  await step('mistakes: window filter', async () => {
+    await page.locator('label[for="w7"]').click()
+    expect(page.url().includes('days=7'), 'window not in URL')
+  })
+
+  await step('improve: find mistakes', async () => {
+    await page.goto(`${BASE}/#/improve`)
+    await page.getByRole('textbox', { name: 'Text' }).fill('She go to school yesterday and buyed a apple.')
+    await page.getByRole('button', { name: 'Find mistakes' }).click()
+    await page.locator('.fix-row del').first().waitFor(LLM)
+    expect(await page.locator('.fix-row').count() >= 2, 'fewer than 2 mistakes found')
+  })
+  await step('improve: fix and not a mistake are remembered', async () => {
+    const n = await page.locator('.fix-row').count()
+    await page.getByRole('button', { name: 'Fix', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Not a mistake' }).first().click()
+    await page.waitForFunction((n) => document.querySelectorAll('.fix-row').length <= n - 2, n, LLM)
+    // The rows go at once; the records land when embedding and pattern linking finish.
+    let outcomes = []
+    for (let i = 0; i < 120 && outcomes.length < 2; i++, await sleep(500)) {
+      outcomes = (await api('/mistakes?limit=10')).filter((m) => !before.mistakes.has(m.id)).map((m) => m.outcome).sort()
+    }
+    expect(JSON.stringify(outcomes) === '["accepted","dismissed"]', `recorded ${outcomes}`)
+  })
+  await step('improve: rewrite and use it', async () => {
+    const box = page.getByRole('textbox', { name: 'Text' })
+    await box.fill('i think we should maybe meet tomorrow if you can')
+    await page.locator('label[for="tformal"]').click()
+    await page.getByRole('button', { name: 'Rewrite' }).click()
+    await page.getByRole('button', { name: 'Use this' }).first().waitFor(LLM)
+    const r = await page.locator('.fix-row p').first().textContent()
+    await page.getByRole('button', { name: 'Use this' }).first().click()
+    expect((await box.inputValue()) === r, 'rewrite not used')
+  })
+
+  await step('translate: as you type, detected source', async () => {
+    await page.goto(`${BASE}/#/translate?to=id`)
+    await page.locator('#tr-src').fill('Where is the train station?')
+    await page.locator('.out-text .word').first().waitFor(LLM)
+    expect(/Detected: English/.test(await page.locator('label[for="tr-src"]').textContent()), 'source not detected')
+  })
+  await step('translate: alternatives for a word', async () => {
+    await page.locator('.out-text .word').first().click()
+    const alts = page.getByRole('region', { name: 'Alternatives' })
+    await alts.locator('.btn, .muted, .error-text').last().waitFor(LLM)
+    await page.waitForFunction(() => !document.querySelector('.alts [aria-busy="true"]'), null, LLM)
+    expect(!(await alts.locator('.error-text').count()), 'alternatives failed')
+  })
+
+  await step('goals: progress and drills', async () => {
+    const goals = await api('/goals')
+    expect(goals.length, 'no goal to practise')
+    await page.goto(`${BASE}/#/goals?goal=${goals[0].id}`)
+    await page.getByRole('heading', { name: goals[0].text }).waitFor()
+    await page.getByRole('button', { name: 'Practise now' }).click()
+    await page.locator('.drill, .state.muted, p.error-text').first().waitFor(LLM)
+    expect(!(await page.locator('p.error-text').count()), await page.locator('p.error-text').first().textContent().catch(() => ''))
+  })
+  await step('goals: a drill gets graded', async () => {
+    const d = page.locator('.drill').first()
+    if (!(await d.count())) return console.log('      (nothing due: skipped)')
+    if (await d.locator('form').count()) {
+      await d.getByRole('textbox').fill('She went to school yesterday.')
+      await d.getByRole('button', { name: 'Check' }).click()
+    } else {
+      await d.locator('.actions .btn').first().click()
+    }
+    await d.getByRole('status').waitFor(LLM)
+  })
+
+  await step('settings: category toggle persists', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    const box = page.locator('input[name="cat-style"]')
+    await box.waitFor()
+    const was = await box.isChecked()
+    await box.setChecked(!was)
+    await page.waitForTimeout(600)
+    expect((await api('/config')).categories.includes('style') === !was, 'not saved')
+    await box.setChecked(was)
+    await page.waitForTimeout(600)
+    expect((await api('/config')).categories.includes('style') === was, 'not restored')
+  })
+  await step('settings: languages save', async () => {
+    await page.locator('input[name="languages"]').fill(cfg0.languages.join(', '))
+    await page.locator('input[name="languages"]').press('Enter')
+    await page.waitForTimeout(600)
+    expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages changed')
+  })
+  await step('no page errors', async () => expect(!errors.length, errors.join(' | ')))
+} finally {
+  // Clean up what this run created.
+  for (const m of await api('/mistakes?limit=100000')) if (!before.mistakes.has(m.id)) await api('/delete', { kind: 'mistake', id: m.id })
+  for (const p of await api('/patterns?all=true')) if (!before.patterns.has(p.id)) await api('/delete', { kind: 'pattern', id: p.id })
+  await browser.close()
+  agent.kill()
+}
+console.log(`\n${passed} passed, ${failed} failed`)
+process.exit(failed ? 1 : 0)

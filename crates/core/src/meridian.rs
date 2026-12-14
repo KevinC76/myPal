@@ -47,8 +47,9 @@ impl Meridian {
         };
         let retry = req.try_clone();
         let mut res = req.timeout(std::time::Duration::from_secs(120)).send().await?;
-        // A provider hiccup shows as 503 from Meridian's router; one retry covers it.
-        if res.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        // A provider hiccup shows as a 5xx from Meridian (503 from the router, 500 from embeddings);
+        // one retry covers it.
+        if res.status().is_server_error() {
             if let Some(r) = retry {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 res = r.timeout(std::time::Duration::from_secs(120)).send().await?;

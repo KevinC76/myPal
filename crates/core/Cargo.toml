@@ -16,3 +16,6 @@ whatlang = "0.18.0"
 [[bin]]
 name = "mypal"
 path = "src/main.rs"
+
+[dev-dependencies]
+proptest = "1.12.0"

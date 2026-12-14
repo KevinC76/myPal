@@ -72,6 +72,11 @@ enum ConfigCmd {
     Set { key: String, value: String },
 }
 
+/// A mistake delivered later from the offline queue shows as `{"queued": true}`, not null.
+fn recorded_or_queued(m: Option<mypal_core::Mistake>) -> Value {
+    m.map_or(json!({"queued": true}), |m| serde_json::to_value(m).unwrap_or_default())
+}
+
 fn arg_text(t: String) -> Result<String> {
     if t != "-" {
         return Ok(t);
@@ -114,8 +119,8 @@ async fn run(cmd: Cmd) -> Result<Value> {
                     // Every span of this check gets the same outcome, so the corrected sentence has them all fixed.
                     let corrected = mypal_core::fix_all(&s.sentence, &spans);
                     recorded.push(match pal.record_corrected(s, &app, &outcome, &corrected).await {
-                        Ok(m) => Some(m),
-                        Err(_) => pal.record_or_queue(s, &app, &outcome).await?,
+                        Ok(m) => serde_json::to_value(m)?,
+                        Err(_) => recorded_or_queued(pal.record_or_queue(s, &app, &outcome).await?),
                     });
                 }
             }
@@ -139,8 +144,8 @@ async fn run(cmd: Cmd) -> Result<Value> {
             GoalCmd::Progress { goal } => serde_json::to_value(pal.progress(&goal).await?)?,
         },
         Cmd::Delete { what } => match what {
-            DeleteCmd::Mistake { id } => pal.delete_mistake(&id).await.map(|_| json!({"deleted": id}))?,
-            DeleteCmd::Pattern { id } => pal.delete_pattern(&id).await.map(|_| json!({"deleted": id}))?,
+            DeleteCmd::Mistake { id } => pal.delete_mistake(&id).await.map(|_| json!({"deleted": 1}))?,
+            DeleteCmd::Pattern { id } => pal.delete_pattern(&id).await.map(|_| json!({"deleted": 1}))?,
             DeleteCmd::Range { from, to } => json!({"deleted": pal.delete_range(from, to).await?}),
             DeleteCmd::All { yes } => {
                 anyhow::ensure!(yes, "this deletes every mistake, pattern and goal; pass --yes");

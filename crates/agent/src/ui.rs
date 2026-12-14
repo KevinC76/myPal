@@ -417,7 +417,11 @@ impl Agent {
         let gen = self.gen;
         shared.inflight.fetch_add(1, Ordering::SeqCst);
         self.rt.spawn(async move {
-            let spans = shared.pal.read().await.check(&sentence).await.unwrap_or_default();
+            let res = shared.pal.read().await.check(&sentence).await;
+            if std::env::var("MYPAL_DEBUG").is_ok() {
+                eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|v| v.iter().map(|s| &s.original).collect::<Vec<_>>()));
+            }
+            let spans = res.unwrap_or_default();
             shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans, base });
             shared.inflight.fetch_sub(1, Ordering::SeqCst);
         });
@@ -433,6 +437,9 @@ impl Agent {
 
     fn add_marks(&mut self, r: CheckResult) {
         if r.gen != self.gen {
+            if std::env::var("MYPAL_DEBUG").is_ok() {
+                eprintln!("stale result for {:?} (gen {} != {})", r.sentence, r.gen, self.gen);
+            }
             return;
         }
         for span in r.spans {
@@ -637,12 +644,14 @@ impl Agent {
             if let Some(r) = Self::range_of(&m, &value) {
                 if el.replace(r, &m.span.correction) {
                     // Siblings in the same sentence now live in the corrected sentence.
-                    let new_sentence = m.sentence.replacen(&m.span.original, &m.span.correction, 1);
+                    let new_sentence = mypal_core::fix_one(&m.sentence, &m.span);
                     let delta = text::utf16_len(&m.span.correction) as isize - m.span.length as isize;
                     for o in self.marks.iter_mut().filter(|o| o.sentence == m.sentence && o.base == m.base) {
                         o.sentence = new_sentence.clone();
+                        o.span.sentence = new_sentence.clone();
                         if o.span.offset > m.span.offset {
                             o.span.offset = (o.span.offset as isize + delta) as usize;
+                            o.span.at = (o.span.at as isize + delta) as usize;
                         }
                     }
                     self.checked.insert(new_sentence);

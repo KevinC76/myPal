@@ -44,6 +44,10 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   `mypal export` then `mypal import` of that file reports 0 new rows (ids exist); delete a single
   mistake with `mypal delete mistake <id>` and confirm it is gone. Do NOT run `delete all`.
 - API parity: repeat one call per feature through the agent API with curl.
+- Test suites (each must end with 0 failed): `cargo test --workspace` (unit and property tests),
+  `scripts/diff-test.py` (CLI vs API differential, export/import round trip, shared input
+  validation) and `node tests/ui-e2e.mjs` (every view of the app in headless Chrome). Run them one
+  at a time, not in parallel with other tests.
 
 Output: a Markdown report and nothing else. Start with a one-line verdict, then a table with
 columns Feature | Criterion | Result (PASS/FAIL/PARTIAL) | Evidence (the command and the key part

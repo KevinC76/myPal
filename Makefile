@@ -1,5 +1,5 @@
 # myPal: `docker compose up -d` starts ChironDB + Meridian; `make run` builds and starts the rest.
-.PHONY: run build app agent test e2e claude-test
+.PHONY: run build app bundle agent test e2e diff ui-e2e claude-test
 
 build:
 	cargo build -p mypal-core -p mypal-agent -p mypal-app
@@ -13,12 +13,30 @@ run: build app
 	target/debug/mypal init
 	target/debug/mypal-app
 
+# myPal.app with the agent and the UI it serves inside (debug, ad-hoc signed). Copied in after
+# `tauri build` rather than declared as externalBin/resources, so a plain `cargo build` on a fresh
+# clone never needs them to exist first.
+APP := target/debug/bundle/macos/myPal.app
+bundle: build app
+	cd app && npx tauri build --debug --bundles app
+	cp target/debug/mypal-agent $(APP)/Contents/MacOS/
+	rm -rf $(APP)/Contents/Resources/dist && cp -R app/dist $(APP)/Contents/Resources/dist
+	codesign --force --deep --sign - $(APP)
+
 agent: build app
 	target/debug/mypal-agent
 
 test:
 	cargo test
 	scripts/smoke.sh
+
+# CLI vs local API on the same data and input; export/import round trip.
+diff: build
+	scripts/diff-test.py
+
+# Every view of the app in headless Chrome against the real agent and stack.
+ui-e2e: build app
+	node tests/ui-e2e.mjs
 
 # Agent against TextEdit (needs Accessibility for the terminal).
 e2e: build

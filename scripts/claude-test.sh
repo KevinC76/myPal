@@ -17,7 +17,8 @@ sleep 1
 
 claude -p "$(cat tests/claude-e2e.md)" \
   --allowedTools "Bash(target/debug/mypal:*)" "Bash(curl:*)" "Bash(scripts/smoke.sh)" \
-    "Bash(scripts/agent-e2e.sh)" "Bash(cat:*)" "Bash(python3:*)" "Bash(sleep:*)" "Bash(echo:*)" "Read" \
+    "Bash(scripts/agent-e2e.sh)" "Bash(scripts/diff-test.py)" "Bash(node tests/ui-e2e.mjs)" \
+    "Bash(cargo test:*)" "Bash(cat:*)" "Bash(python3:*)" "Bash(sleep:*)" "Bash(echo:*)" "Read" \
   --output-format text > "$out"
 echo "report: $out"
 head -3 "$out"

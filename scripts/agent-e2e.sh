@@ -22,7 +22,7 @@ open -a TextEdit "$doc"; sleep 2
 pid=$(pgrep -x TextEdit | head -1)
 [ -n "$pid" ] || { echo "TextEdit did not start"; exit 1; }
 
-MYPAL_WATCH_PID=$pid MYPAL_PORT=$PORT MYPAL_HEADLESS=0 target/debug/mypal-agent 2>/dev/null &
+MYPAL_WATCH_PID=$pid MYPAL_PORT=$PORT MYPAL_HEADLESS=0 MYPAL_DEBUG=${MYPAL_DEBUG:-} target/debug/mypal-agent 2>"${AGENT_LOG:-/dev/null}" &
 agent=$!
 trap 'kill $agent 2>/dev/null' EXIT
 TOKEN_FILE="${MYPAL_HOME:-$HOME/Library/Application Support/mypal}/api-token"
@@ -41,6 +41,9 @@ wait_marks() {  # wait until a mark for $1 shows up; prints its index
 }
 
 sleep 2
+# A pattern the user marked "not a mistake" is never underlined: say so, since the steps below rely on them.
+sup=$(get "/api/patterns?all=true" | field "', '.join(p['label'] for p in d if p['suppressed'])")
+[ -n "$sup" ] && echo "NOTE  suppressed by the user (not underlined): $sup"
 [ "$(get /api/agent | field 'd.get("trusted")')" = "True" ] && ok "agent has Accessibility access" || bad "agent has Accessibility access" "grant it to this terminal"
 
 # F1: underline + Accept replaces exactly that range
@@ -86,6 +89,26 @@ if i=$(wait_marks wants); then
   fi
 else
   bad "third mistake underlined (wants -> want)" "no mark"
+fi
+
+# F1-AC6: two Accepts in one sentence; the second mark survives the first edit (its sentence and
+# offset move with it).
+S="He go to two school."
+ax type "$pid" "$S "
+n=0
+for _ in $(seq 1 40); do
+  n=$(get /api/agent | field "sum(1 for m in d.get('marks',[]) if m['sentence']=='$S')")
+  [ "$n" -ge 2 ] && break; sleep 0.5
+done
+if [ "$n" -ge 2 ]; then
+  for _ in 1 2; do
+    i=$(get /api/agent | field "next((i for i,m in enumerate(d['marks']) if m['original'] in ('go','school')), '')")
+    [ -n "$i" ] || break
+    act "{\"action\":\"open\",\"index\":$i}"; sleep 0.6; act '{"action":"accept"}'; sleep 1
+  done
+  case "$(ax read "$pid")" in *"He goes to two schools."*) ok "two Accepts in one sentence" ;; *) bad "two Accepts in one sentence" "$(ax read "$pid")" ;; esac
+else
+  bad "two Accepts in one sentence" "the model marked $n of the two"
 fi
 
 # F2: the accepted mistake is in memory with the source app

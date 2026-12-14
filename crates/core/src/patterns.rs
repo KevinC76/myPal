@@ -1,6 +1,6 @@
 //! F3 common mistakes: ranked patterns, trends, own examples, correct-usage examples.
 use crate::{chiron::RowExt, llm::extract_json, memory::SENTENCES, now, Pal};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -68,7 +68,16 @@ impl Pal {
                 last_ts: ms[0].i("ts"),
                 suppressed,
                 trend: trend.into_iter().collect(),
-                examples: ms.iter().take(5).map(|m| (m.s("original"), m.s("correction"))).collect(),
+                examples: {
+                    let mut ex: Vec<(String, String)> = vec![];
+                    for m in ms {
+                        let pair = (m.s("original"), m.s("correction"));
+                        if ex.len() < 5 && !ex.contains(&pair) {
+                            ex.push(pair);
+                        }
+                    }
+                    ex
+                },
             });
         }
         out.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_ts.cmp(&a.last_ts)));
@@ -79,7 +88,7 @@ impl Pal {
     /// topped up with generated ones (marked) when fewer than 2 are found (F3-AC3).
     pub async fn examples(&self, pattern_id: &str) -> Result<Vec<Example>> {
         let rows = self.db.query("SELECT * FROM patterns WHERE id = $1", vec![pattern_id.into()]).await?;
-        let Some(p) = rows.first() else { bail!("no pattern {pattern_id}") };
+        let Some(p) = rows.first() else { crate::user_bail!("no pattern {pattern_id}") };
         let pairs = self.db.query("SELECT original, correction FROM mistakes WHERE pattern_id = $1", vec![pattern_id.into()]).await?;
         let corrections: Vec<String> = pairs.iter().map(|r| r.s("correction")).collect();
         let originals: Vec<String> = pairs.iter().map(|r| r.s("original")).collect();
@@ -124,7 +133,7 @@ impl Pal {
     }
 }
 
-fn contains_word(text: &str, word: &str) -> bool {
+pub(crate) fn contains_word(text: &str, word: &str) -> bool {
     let (t, w) = (text.to_lowercase(), word.to_lowercase());
     t.match_indices(&w).any(|(i, _)| {
         let before = t[..i].chars().next_back().map_or(true, |c| !c.is_alphanumeric());
