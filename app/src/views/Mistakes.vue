@@ -81,10 +81,7 @@ async function removeMistake(m: Mistake) {
 
 <template>
   <section aria-labelledby="mistakes-h" class="stack">
-    <div class="head-row">
-      <h1 id="mistakes-h">Your recurring mistakes</h1>
-      <p class="muted">Every mistake you make is remembered and grouped with the ones like it.</p>
-    </div>
+    <h1 id="mistakes-h" class="visually-hidden">Your recurring mistakes</h1>
 
     <form class="filters" @submit.prevent>
       <fieldset class="seg">
@@ -170,7 +167,7 @@ async function removeMistake(m: Mistake) {
   </section>
 
   <section v-if="recent?.length" aria-labelledby="recent-h" class="stack">
-    <h2 id="recent-h">Recently remembered</h2>
+    <h2 id="recent-h" class="label">Recently remembered</h2>
     <table class="table">
       <thead><tr><th scope="col">Date</th><th scope="col">Mistake</th><th scope="col">App</th><th scope="col">Outcome</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>

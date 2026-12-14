@@ -70,10 +70,7 @@ async function copy() {
 
 <template>
   <section aria-labelledby="tr-h" class="stack">
-    <div class="head-row">
-      <h1 id="tr-h">Translate</h1>
-      <p class="muted">The source language is detected. Click a word in the translation for other ways to say it.</p>
-    </div>
+    <h1 id="tr-h" class="visually-hidden">Translate</h1>
 
     <div class="toolbar">
       <label class="field field--inline">

@@ -7,9 +7,16 @@ import Translate from './views/Translate.vue'
 import Improve from './views/Improve.vue'
 import Goals from './views/Goals.vue'
 import Settings from './views/Settings.vue'
+import { Languages, PenLine, Settings as SettingsIcon, SpellCheck, Target } from '@lucide/vue'
 
 const views = { mistakes: Mistakes, translate: Translate, improve: Improve, goals: Goals, settings: Settings }
-const names: Record<string, string> = { mistakes: 'Mistakes', translate: 'Translate', improve: 'Improve', goals: 'Goals', settings: 'Settings' }
+// Settings is not a sidebar destination: it is the icon at the top right.
+const nav = [
+  { key: 'mistakes', name: 'Mistakes', icon: SpellCheck },
+  { key: 'translate', name: 'Translate', icon: Languages },
+  { key: 'improve', name: 'Improve', icon: PenLine },
+  { key: 'goals', name: 'Goals', icon: Target },
+]
 const current = computed(() => views[route.value.view as keyof typeof views] ?? Mistakes)
 
 const status = ref<Status | null>(null)
@@ -37,20 +44,29 @@ const needsSetup = computed(() => status.value && (!status.value.meridian_key ||
 </script>
 
 <template>
-  <header class="bar">
-    <a class="wordmark" href="#/mistakes" aria-label="myPal, mistakes"><img src="/favicon.png" width="28" height="28" alt="" />myPal</a>
-    <nav class="tabs" aria-label="Views">
-      <a v-for="(n, key) in names" :key="key" :href="`#/${key}`" :aria-current="route.view === key ? 'page' : undefined">{{ n }}</a>
-    </nav>
-    <a class="tag" :class="`tag--${stack.kind}`" href="#/settings">{{ stack.text }}</a>
-  </header>
-  <main class="container screen">
-    <p v-if="needsSetup && route.view !== 'settings'" class="notice">
-      myPal is not connected to Meridian yet. <a href="#/settings">Finish setup</a>
-    </p>
-    <p v-if="status?.demo_mode && route.view !== 'settings'" class="notice">
-      Demo mode: Meridian has no LLM provider, so answers are placeholders. Add a provider key in <code>.env</code>.
-    </p>
-    <component :is="current" :status="status" @changed="refresh" />
-  </main>
+  <div class="shell">
+    <aside class="side">
+      <a class="wordmark" href="#/mistakes" aria-label="myPal, mistakes"><img src="/favicon.png" width="28" height="28" alt="" /><span>myPal</span></a>
+      <nav class="nav" aria-label="Views">
+        <a v-for="n in nav" :key="n.key" :href="`#/${n.key}`" :aria-current="route.view === n.key ? 'page' : undefined" :title="n.name">
+          <component :is="n.icon" aria-hidden="true" /><span>{{ n.name }}</span>
+        </a>
+      </nav>
+    </aside>
+    <div>
+      <div class="topbar">
+        <a class="tag" :class="`tag--${stack.kind}`" href="#/settings">{{ stack.text }}</a>
+        <a class="icon-btn" href="#/settings" aria-label="Settings" title="Settings" :aria-current="route.view === 'settings' ? 'page' : undefined"><SettingsIcon aria-hidden="true" /></a>
+      </div>
+      <main class="container screen">
+        <p v-if="needsSetup && route.view !== 'settings'" class="notice">
+          myPal is not connected to Meridian yet. <a href="#/settings">Finish setup</a>
+        </p>
+        <p v-if="status?.demo_mode && route.view !== 'settings'" class="notice">
+          Demo mode: Meridian has no LLM provider, so answers are placeholders. Add a provider key in <code>.env</code>.
+        </p>
+        <component :is="current" :status="status" @changed="refresh" />
+      </main>
+    </div>
+  </div>
 </template>

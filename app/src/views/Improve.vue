@@ -53,10 +53,7 @@ const empty = computed(() => !text.value.trim())
 
 <template>
   <section aria-labelledby="im-h" class="stack">
-    <div class="head-row">
-      <h1 id="im-h">Check and improve</h1>
-      <p class="muted">Find the mistakes in a passage, or get rewrites in another tone. Fixes you accept are remembered.</p>
-    </div>
+    <h1 id="im-h" class="visually-hidden">Check and improve</h1>
 
     <label for="im-text" class="visually-hidden">Text</label>
     <textarea id="im-text" v-model="text" name="text" rows="7" placeholder="Paste a sentence or a paragraph" spellcheck="false" />

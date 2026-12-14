@@ -8,13 +8,14 @@
   --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  /* myPal brand palette (from the logo): Pure Milk, Soft Oat Cream, Roasted Cocoa, Warm Honey Beige, Toasted Caramel, Blush Apricot */
-  --color-paper: #FAF7F2; --color-paper-2: #F4ECE0; --color-paper-3: #EFE3D0;
-  --color-ink: #4E3328; --color-ink-2: #6B5244; --color-muted: #7A5F4E;
-  --color-rule: #E3D3BD; --color-rule-2: #EDE2D2;
-  --color-accent: #D9B68C; --color-accent-hover: #CDA474; --color-accent-ink: #4E3328; --color-accent-strong: #A67B5B;
-  --color-pop: #E89B7B; --color-pop-soft: #F7DACB; --color-pop-ink: #4E3328;
-  --color-focus: #A67B5B;
+  /* myPal palette, first iteration: the logo's ivory is the main colour; near-black ink carries text and the
+     primary action (no brown); the logo's honey tints state tags only. */
+  --color-paper: #F9F6EF; --color-paper-2: #F2EEE4; --color-paper-3: #E9E3D6;
+  --color-ink: #1F1C18; --color-ink-2: #45403A; --color-muted: #6B655C;
+  --color-rule: #DDD6C8; --color-rule-2: #ECE6DA;
+  --color-accent: #1F1C18; --color-accent-hover: #3A352F; --color-accent-ink: #F9F6EF; --color-accent-strong: #45403A;
+  --color-pop: #DDB98E; --color-pop-soft: #F1E4CF; --color-pop-ink: #1F1C18;
+  --color-focus: #1F1C18;
   --font-display: "Epilogue", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "IBM Plex Mono", ui-monospace, monospace;
   --radius-card: 12px; --radius-pill: 999px; --rule-hair: 1px;
@@ -22,16 +23,16 @@
   --tracking-display: -0.04em; --display-weight: 700;
 }
 
-/* Dark: Deep Espresso canvas, milk and oat type; honey stays the action colour. */
+/* Dark: warm near-black canvas; ivory is the type and the primary action. */
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --color-paper: #1E1612; --color-paper-2: #2A1F19; --color-paper-3: #36291F;
-    --color-ink: #FAF7F2; --color-ink-2: #EFE3D0; --color-muted: #C9B299;
-    --color-rule: #4A3A2E; --color-rule-2: #3A2C23;
-    --color-accent-hover: #E3C49E; --color-accent-strong: #D9B68C;
-    --color-pop-soft: #4A2E24; --color-pop-ink: #F7DACB;
-    --color-focus: #D9B68C;
+    --color-paper: #171613; --color-paper-2: #201E1A; --color-paper-3: #2B2823;
+    --color-ink: #F9F6EF; --color-ink-2: #E6E0D3; --color-muted: #A9A297;
+    --color-rule: #3A3630; --color-rule-2: #2B2823;
+    --color-accent: #F9F6EF; --color-accent-hover: #E9E3D6; --color-accent-ink: #171613; --color-accent-strong: #E6E0D3;
+    --color-pop-soft: #3A3123; --color-pop-ink: #F1E4CF;
+    --color-focus: #F9F6EF;
     --shadow-card: 0 20px 40px rgb(0 0 0 / 0.4);
   }
 }

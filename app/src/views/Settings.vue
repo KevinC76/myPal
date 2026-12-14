@@ -91,17 +91,14 @@ async function deleteAll() {
 
 <template>
   <section aria-labelledby="set-h" class="stack">
-    <div class="head-row">
-      <h1 id="set-h">Settings</h1>
-      <p class="muted">Keys live in the macOS Keychain, never in a file.</p>
-    </div>
+    <h1 id="set-h" class="visually-hidden">Settings</h1>
     <p v-if="error" class="state state--error" role="alert">{{ error }}</p>
     <p v-if="saved" class="notice" role="status">{{ saved }}.</p>
 
     <div v-if="!cfg && !error" class="skeleton well" aria-busy="true" style="min-height: 12rem" />
     <template v-if="cfg">
       <section class="setting" aria-labelledby="s-conn">
-        <h2 id="s-conn">Connection</h2>
+        <h2 id="s-conn" class="label">Connection</h2>
         <dl class="facts">
           <dt>ChironDB</dt>
           <dd>{{ status?.chirondb.ok ? `running, version ${status.chirondb.version}` : (status?.chirondb.fix ? `down. Run ${status.chirondb.fix}` : 'unknown') }}</dd>
@@ -132,7 +129,7 @@ async function deleteAll() {
       </section>
 
       <section class="setting" aria-labelledby="s-ax">
-        <h2 id="s-ax">Reading what you type</h2>
+        <h2 id="s-ax" class="label">Reading what you type</h2>
         <p v-if="agent?.headless" class="small"><span class="tag tag--out">off</span> The agent is running without its menu-bar part (headless), so it does not read other apps. Start it normally to check as you write.</p>
         <p v-else-if="agent?.trusted" class="small"><span class="tag tag--in">allowed</span> myPal can read the text field you are typing in. Password fields and the apps below are never read.</p>
         <div v-else class="stack-s">
@@ -151,7 +148,7 @@ async function deleteAll() {
       </section>
 
       <section class="setting" aria-labelledby="s-check">
-        <h2 id="s-check">What to check</h2>
+        <h2 id="s-check" class="label">What to check</h2>
         <fieldset class="checks">
           <legend>Categories</legend>
           <label v-for="c in CATEGORIES" :key="c" class="check">
@@ -167,7 +164,7 @@ async function deleteAll() {
       </section>
 
       <section class="setting" aria-labelledby="s-deny">
-        <h2 id="s-deny">Apps never read</h2>
+        <h2 id="s-deny" class="label">Apps never read</h2>
         <form class="form" @submit.prevent="save({ denylist: denylist.split('\n').map((s) => s.trim()).filter(Boolean) }, 'App list saved')">
           <label class="field"><span>One bundle id per line</span><textarea v-model="denylist" name="denylist" rows="5" spellcheck="false" /></label>
           <div class="actions"><button type="submit" class="btn btn--quiet">Save app list</button></div>
@@ -175,7 +172,7 @@ async function deleteAll() {
       </section>
 
       <section class="setting" aria-labelledby="s-data">
-        <h2 id="s-data">Your data</h2>
+        <h2 id="s-data" class="label">Your data</h2>
         <div class="actions">
           <button type="button" class="btn btn--quiet" @click="exportData">Export everything</button>
           <label class="btn btn--quiet file">Import an export<input type="file" name="import" accept="application/json" @change="importData" /></label>

@@ -82,17 +82,17 @@ report to `tests/results/`.
 ## Brand
 
 The logo (`docs/assets/logo.png`, app icons in `app/src-tauri/icons`) sets the palette, declared
-once as tokens in `app/src/styles/tokens.css`:
+once as tokens in `app/src/styles/tokens.css`. First iteration (2026-12-14): the logo's ivory is the
+main colour, near-black ink carries text and the primary action, and the logo's honey only tints
+state tags.
 
-| Role | Colour | Hex | Used for |
+| Role | Light | Dark | Used for |
 | --- | --- | --- | --- |
-| Primary | Warm Honey Beige | `#D9B68C` | Primary buttons, selected choices |
-| Secondary | Soft Oat Cream | `#EFE3D0` | Panels, selected tab, quiet surfaces |
-| Dark | Roasted Cocoa | `#4E3328` | Text, icons, rules |
-| Warm | Toasted Caramel | `#A67B5B` | Hover edges, focus ring, trend bars |
-| Background (light) | Pure Milk | `#FAF7F2` | App canvas |
-| Background (dark) | Deep Espresso | `#1E1612` | Dark mode canvas (follows the system setting) |
-| Pop | Blush Apricot | `#E89B7B` | Notices, "improving" and "correct" tags |
+| Canvas (ivory, from the logo) | `#F9F6EF` | `#171613` | App canvas |
+| Sidebar and quiet surfaces | `#F2EEE4`, `#E9E3D6` | `#201E1A`, `#2B2823` | Sidebar, selected item, panels |
+| Ink | `#1F1C18` | `#F9F6EF` | Text, icons, primary buttons, selected choices, focus ring |
+| Muted | `#6B655C` | `#A9A297` | Secondary text |
+| Honey (from the logo) | `#F1E4CF` tint | `#3A3123` tint | "improving" and "correct" tags, picked word |
 
 ## Status
 

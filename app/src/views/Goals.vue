@@ -67,10 +67,7 @@ const result = (id: string) => (typeof results.value[id] === 'object' ? (results
 
 <template>
   <section aria-labelledby="goals-h" class="stack">
-    <div class="head-row">
-      <h1 id="goals-h">Goals</h1>
-      <p class="muted">Say what you want to get right. Practice comes from your own mistakes, and a pattern counts as improved when it shows up less in your real writing.</p>
-    </div>
+    <h1 id="goals-h" class="visually-hidden">Goals</h1>
 
     <div class="split">
       <div class="stack">
@@ -87,7 +84,7 @@ const result = (id: string) => (typeof results.value[id] === 'object' ? (results
         </ul>
 
         <form class="well form" @submit.prevent="create">
-          <h2>New goal</h2>
+          <h2 class="label">New goal</h2>
           <label class="field">
             <span>What do you want to get right?</span>
             <textarea v-model="form.text" name="goal" rows="2" required placeholder="Write formal English emails without article mistakes" />
