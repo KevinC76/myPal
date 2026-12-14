@@ -12,9 +12,21 @@ It is a showcase for the Gaussian stack: **GaussMeridian** routes every LLM call
 stores everything (relational, vector, BM25/hybrid, graph and temporal in one engine). Meridian
 itself is planned to run on ChironDB, so no third-party infrastructure is required.
 
+Open source and self-contained: the app bundles ChironDB and Meridian and runs them locally.
+The planned quickstart is:
+
+```bash
+git clone --recursive <repo-url>
+cd <repo>
+make run
+```
+
+Bring an LLM provider key (or a local Ollama endpoint); without one it starts in demo mode.
+Alternatively, point it at your own ChironDB and Meridian server.
+
 ## Status
 
-Requirements stage. No product code yet.
+Requirements stage. No product code yet — the quickstart above does not work yet.
 
 - [Requirements](docs/requirements.md) — what it does, acceptance criteria, targets, phases.
 - [Tech stack and architecture](docs/tech-stack.md) — components, data model, Meridian–ChironDB contract.
