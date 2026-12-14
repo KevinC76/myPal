@@ -16,7 +16,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 
 export interface Span { offset: number; length: number; original: string; correction: string; category: string; explanation: string; language: string; sentence: string; at: number }
 export interface Mistake { id: string; ts: number; lang: string; category: string; original: string; correction: string; sentence: string; corrected_sentence: string; explanation: string; app: string; outcome: string; pattern_id: string }
-export interface Pattern { id: string; lang: string; category: string; label: string; description: string; count: number; last_ts: number; suppressed: boolean; trend: [number, number][]; examples: [string, string][] }
+export interface Pattern { id: string; lang: string; category: string; label: string; description: string; count: number; last_ts: number; suppressed: boolean; mastered: number | null; trend: [number, number][]; examples: [string, string][] }
 export interface Example { text: string; source: 'own' | 'generated' }
 export interface Goal { id: string; text: string; lang: string; target_date: string; created: number; patterns: string[] }
 export interface Drill { id: string; goal_id: string; pattern_id: string; kind: 'fix' | 'choose' | 'rewrite'; prompt: string; choices: string[] }

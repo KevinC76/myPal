@@ -15,6 +15,8 @@ pub struct PatternStat {
     pub count: usize,
     pub last_ts: i64,
     pub suppressed: bool,
+    /// When the user checked this pattern off as mastered (unix seconds); cleared when it recurs.
+    pub mastered: Option<i64>,
     /// (day as unix-day number, count), oldest first.
     pub trend: Vec<(i64, usize)>,
     /// The user's own (original, correction) pairs, newest first, at most 5.
@@ -44,6 +46,15 @@ impl Pal {
         for r in &rows {
             by.entry(r.s("pattern_id")).or_default().push(r);
         }
+        // Missing before `mypal init` creates the table: then nothing is mastered.
+        let mastered: HashMap<String, i64> = self
+            .db
+            .query("SELECT id, ts FROM mastered", vec![])
+            .await
+            .unwrap_or_default()
+            .iter()
+            .map(|r| (r.s("id"), r.i("ts")))
+            .collect();
         let mut out = vec![];
         for p in self.db.query("SELECT * FROM patterns", vec![]).await? {
             let suppressed = p.i("suppressed") == 1;
@@ -67,6 +78,7 @@ impl Pal {
                 count: ms.len(),
                 last_ts: ms[0].i("ts"),
                 suppressed,
+                mastered: mastered.get(&p.s("id")).copied(),
                 trend: trend.into_iter().collect(),
                 examples: {
                     let mut ex: Vec<(String, String)> = vec![];
@@ -126,6 +138,18 @@ impl Pal {
     }
 
     /// Mark a pattern as "not a mistake" (or undo); suppressed patterns are no longer flagged (F3-AC4).
+    /// Check a pattern off as mastered, or put it back on the list (`on = false`).
+    pub async fn master(&self, pattern_id: &str, on: bool) -> Result<()> {
+        if self.db.query("SELECT id FROM patterns WHERE id = $1", vec![pattern_id.into()]).await?.is_empty() {
+            crate::user_bail!("no pattern {pattern_id}");
+        }
+        self.db.exec("DELETE FROM mastered WHERE id = $1", vec![pattern_id.into()]).await?;
+        if on {
+            self.db.exec("INSERT INTO mastered (id, ts) VALUES ($1, $2)", vec![pattern_id.into(), now().into()]).await?;
+        }
+        Ok(())
+    }
+
     pub async fn suppress(&self, pattern_id: &str, on: bool) -> Result<()> {
         self.db
             .exec("UPDATE patterns SET suppressed = $1 WHERE id = $2", vec![(on as i64).into(), pattern_id.into()])

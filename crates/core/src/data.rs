@@ -7,12 +7,14 @@ use crate::{
 use anyhow::{bail, Result};
 use serde_json::{json, Map, Value};
 
-const TABLES: [(&str, &str); 5] = [
+const TABLES: [(&str, &str); 6] = [
     ("mistakes", "id TEXT PRIMARY KEY, ts INTEGER, lang TEXT, category TEXT, original TEXT, correction TEXT, sentence TEXT, corrected_sentence TEXT, explanation TEXT, app TEXT, outcome TEXT, pattern_id TEXT"),
     ("patterns", "id TEXT PRIMARY KEY, lang TEXT, category TEXT, label TEXT, description TEXT, created INTEGER, suppressed INTEGER"),
     ("goals", "id TEXT PRIMARY KEY, text TEXT, lang TEXT, target_date TEXT, created INTEGER"),
     ("goal_patterns", "id TEXT PRIMARY KEY, goal_id TEXT, pattern_id TEXT, due INTEGER, interval_days INTEGER"),
     ("drills", "id TEXT PRIMARY KEY, goal_id TEXT, pattern_id TEXT, kind TEXT, prompt TEXT, choices TEXT, answer TEXT, ts INTEGER, result INTEGER, response TEXT"),
+    // A pattern the user checked off as mastered (id = pattern id); a new mistake of it removes the row.
+    ("mastered", "id TEXT PRIMARY KEY, ts INTEGER"),
 ];
 
 fn to_param(v: &Value) -> P {
@@ -105,6 +107,7 @@ impl Pal {
                 ("DELETE FROM mistakes WHERE pattern_id = $1", vec![id.into()]),
                 ("DELETE FROM goal_patterns WHERE pattern_id = $1", vec![id.into()]),
                 ("DELETE FROM drills WHERE pattern_id = $1", vec![id.into()]),
+                ("DELETE FROM mastered WHERE id = $1", vec![id.into()]),
                 ("DELETE FROM patterns WHERE id = $1", vec![id.into()]),
             ])
             .await

@@ -28,6 +28,8 @@ enum Cmd {
     Examples { pattern: String },
     /// F3: mark a pattern as not a mistake (--undo to flag it again).
     Suppress { pattern: String, #[arg(long)] undo: bool },
+    /// F3: check a pattern off as mastered (--undo puts it back on the list).
+    Master { pattern: String, #[arg(long)] undo: bool },
     /// F4: rewrites of a sentence or alternatives for a word.
     Improve { text: String, #[arg(long, default_value = "neutral")] tone: String },
     /// F5: translate (source language detected).
@@ -132,6 +134,10 @@ async fn run(cmd: Cmd) -> Result<Value> {
         Cmd::Suppress { pattern, undo } => {
             pal.suppress(&pattern, !undo).await?;
             json!({"pattern": pattern, "suppressed": !undo})
+        }
+        Cmd::Master { pattern, undo } => {
+            pal.master(&pattern, !undo).await?;
+            json!({"id": pattern, "mastered": !undo})
         }
         Cmd::Improve { text, tone } => json!({"rewrites": pal.improve(&arg_text(text)?, &tone).await?}),
         Cmd::Translate { text, to, formality } => serde_json::to_value(pal.translate(&arg_text(text)?, &to, &formality).await?)?,

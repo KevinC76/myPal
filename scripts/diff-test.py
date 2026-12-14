@@ -109,6 +109,7 @@ try:
         ("progress of unknown goal", ("goal", "progress", "no-such-goal"), "GET", "/goals/no-such-goal/progress", None),
         ("answer of unknown drill", ("goal", "answer", "no-such-drill", "x"), "POST", "/drills/no-such-drill/answer", {"response": "x"}),
         ("import of a non-export", ("import", "/dev/null"), "POST", "/import", {"x": 1}),
+        ("master an unknown pattern", ("master", "no-such-pattern"), "POST", "/patterns/no-such-pattern/master", {"on": True}),
         ("config bad value", ("config", "set", "debounce_ms", "fast"), "PUT", "/config", {"debounce_ms": "fast"}),
         ("alternatives for a phrase not in the translation", ("alternatives", "pizza", "--in", "Saya makan nasi.", "--to", "id"),
          "POST", "/alternatives", {"phrase": "pizza", "translation": "Saya makan nasi.", "to": "id"}),

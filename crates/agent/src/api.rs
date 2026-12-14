@@ -44,6 +44,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/patterns", get(patterns))
         .route("/patterns/{id}/examples", get(examples))
         .route("/patterns/{id}/suppress", post(suppress))
+        .route("/patterns/{id}/master", post(master))
         .route("/improve", post(improve))
         .route("/translate", post(translate))
         .route("/alternatives", post(alternatives))
@@ -179,6 +180,10 @@ struct On {
 
 async fn suppress(State(s): S, Path(id): Path<String>, Json(b): Json<On>) -> R {
     ok(s.pal.read().await.suppress(&id, b.on).await.map(|_| json!({"id": id, "suppressed": b.on})))
+}
+
+async fn master(State(s): S, Path(id): Path<String>, Json(b): Json<On>) -> R {
+    ok(s.pal.read().await.master(&id, b.on).await.map(|_| json!({"id": id, "mastered": b.on})))
 }
 
 #[derive(Deserialize)]
