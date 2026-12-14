@@ -45,7 +45,15 @@ impl Meridian {
             (None, Some(k)) => req.header("x-api-key", k),
             (None, None) => bail!("no Meridian API key: run `mypal init`"),
         };
-        let res = req.timeout(std::time::Duration::from_secs(120)).send().await?;
+        let retry = req.try_clone();
+        let mut res = req.timeout(std::time::Duration::from_secs(120)).send().await?;
+        // A provider hiccup shows as 503 from Meridian's router; one retry covers it.
+        if res.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            if let Some(r) = retry {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                res = r.timeout(std::time::Duration::from_secs(120)).send().await?;
+            }
+        }
         let status = res.status();
         let text = res.text().await?;
         if !status.is_success() {

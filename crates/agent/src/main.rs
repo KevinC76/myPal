@@ -110,7 +110,19 @@ fn main() -> anyhow::Result<()> {
 
 /// Stack health for the menu bar (F8-AC2), and delivery of the offline queue (F2-AC3).
 async fn health_loop(s: Arc<Shared>) {
+    let modified = || std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok();
+    let mut seen = modified();
     loop {
+        // `mypal config set` (or another process) changed the settings: pick them up.
+        let now = modified();
+        if now != seen {
+            seen = now;
+            if let Ok(cfg) = mypal_core::config::Config::load() {
+                let mut pal = s.pal.write().await;
+                pal.cfg = cfg;
+                pal.reload();
+            }
+        }
         let st = s.pal.read().await.status().await;
         let chiron = st["chirondb"]["ok"] == true;
         let meridian = st["meridian"]["ok"] == true;

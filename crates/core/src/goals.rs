@@ -119,10 +119,6 @@ impl Pal {
             .map(|p| p.id.clone())
             .take(5)
             .collect();
-        // Picking none or all carries no signal (small models do that): rank by embedding instead.
-        if !picked.is_empty() && picked.len() < candidates.len() {
-            return Ok(picked);
-        }
         let q = self
             .llm
             .embed(&format!("Instruct: Given a learner's goal, find the writing mistakes it is about\nQuery: {text}"))
@@ -135,7 +131,12 @@ impl Pal {
         }
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
         let best = scored[0].0;
-        Ok(scored.into_iter().filter(|(s, _)| *s >= best - 0.03).map(|(_, id)| id).take(3).collect())
+        let close: Vec<String> = scored.iter().filter(|(s, _)| *s >= best - 0.03).map(|(_, id)| id.clone()).take(3).collect();
+        // The model's picks count only where the embedding ranking agrees (top half); picking none or
+        // everything carries no signal, so the close embedding matches stand alone then.
+        let top_half: Vec<&String> = scored.iter().take(scored.len().div_ceil(2).max(3)).map(|(_, id)| id).collect();
+        let agreed: Vec<String> = picked.into_iter().filter(|id| top_half.contains(&id)).collect();
+        Ok(if agreed.is_empty() || agreed.len() == candidates.len() { close } else { agreed })
     }
 
     pub async fn goals(&self) -> Result<Vec<Goal>> {

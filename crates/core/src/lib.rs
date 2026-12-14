@@ -14,9 +14,9 @@ mod data;
 mod goals;
 mod memory;
 mod patterns;
-mod writing;
+pub mod writing;
 
-pub use check::Span;
+pub use check::{fix_all, Span};
 pub use goals::{Drill, Goal};
 pub use memory::Mistake;
 pub use patterns::{Example, PatternStat};

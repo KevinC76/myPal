@@ -50,12 +50,18 @@ pub fn pattern_key(category: &str, original: &str, correction: &str) -> String {
 impl Pal {
     /// Store a mistake with its outcome. Dismissed spans are kept only as feedback (no pattern).
     pub async fn record(&self, span: &Span, app: &str, outcome: &str) -> Result<Mistake> {
-        self.record_at(span, app, outcome, now()).await
+        self.record_at(span, app, outcome, now(), None).await
     }
 
-    async fn record_at(&self, span: &Span, app: &str, outcome: &str, ts: i64) -> Result<Mistake> {
-        // Only this mistake's fix: other spans in the sentence may be dismissed as false alarms.
-        let corrected_sentence = span.sentence.replacen(&span.original, &span.correction, 1);
+    /// `corrected` overrides the corrected sentence when the caller fixed every span in it.
+    pub async fn record_corrected(&self, span: &Span, app: &str, outcome: &str, corrected: &str) -> Result<Mistake> {
+        self.record_at(span, app, outcome, now(), Some(corrected)).await
+    }
+
+    async fn record_at(&self, span: &Span, app: &str, outcome: &str, ts: i64, corrected: Option<&str>) -> Result<Mistake> {
+        // By default only this mistake's fix: other spans may be dismissed as false alarms.
+        let corrected_sentence =
+            corrected.map(str::to_string).unwrap_or_else(|| span.sentence.replacen(&span.original, &span.correction, 1));
         let mut m = Mistake {
             id: new_id(),
             ts,
@@ -97,9 +103,13 @@ impl Pal {
     async fn link_pattern(&self, m: &Mistake) -> Result<String> {
         let key = pattern_key(&m.category, &m.original, &m.correction);
         let v = self.llm.embed(&key).await?;
-        let hits = self.db.search(PATTERNS, &v, 1, json!({"lang": m.lang, "category": m.category})).await?;
+        let hits = self.db.search(PATTERNS, &v, 5, json!({"lang": m.lang, "category": m.category})).await?;
         if let Some(h) = hits.first().filter(|h| h.score >= self.cfg.pattern_threshold) {
             return Ok(h.id.clone());
+        }
+        // Not the same words: ask whether it breaks the same rule as a nearby pattern (car->cars, cat->cats).
+        if let Some(id) = self.same_rule(m, &hits).await.unwrap_or(None) {
+            return Ok(id);
         }
         let id = new_id();
         let description = self.describe_pattern(m).await.unwrap_or_else(|_| key.clone());
@@ -112,6 +122,29 @@ impl Pal {
             .await?;
         self.db.upsert(PATTERNS, &id, &v, json!({"lang": m.lang, "category": m.category, "pattern_id": id})).await?;
         Ok(id)
+    }
+
+    async fn same_rule(&self, m: &Mistake, hits: &[crate::chiron::Hit]) -> Result<Option<String>> {
+        let ids: Vec<String> = hits.iter().filter(|h| h.score >= 0.5).map(|h| h.id.clone()).collect();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let mut rules = vec![];
+        for id in &ids {
+            let r = self.db.query("SELECT description FROM patterns WHERE id = $1", vec![id.clone().into()]).await?;
+            rules.push(r.first().map(|r| r.s("description")).unwrap_or_default());
+        }
+        let listing: String = rules.iter().enumerate().map(|(i, d)| format!("{}. {d}\n", i + 1)).collect();
+        let reply = self
+            .llm
+            .chat(
+                "You group writing mistakes by the rule they break. Reply with JSON only: {\"rule\": <number of the rule this mistake breaks, or 0 if none fits>}",
+                &format!("Mistake: \"{}\" should be \"{}\" in: {}\nWhy: {}\nRules:\n{listing}", m.original, m.correction, m.sentence, m.explanation),
+                0.0,
+            )
+            .await?;
+        let n = extract_json(&reply).and_then(|v| v["rule"].as_u64()).unwrap_or(0) as usize;
+        Ok((1..=ids.len()).contains(&n).then(|| ids[n - 1].clone()))
     }
 
     async fn describe_pattern(&self, m: &Mistake) -> Result<String> {
@@ -152,7 +185,7 @@ impl Pal {
         let mut sent = 0;
         for l in &lines {
             let q: Queued = serde_json::from_str(l)?;
-            if self.record_at(&q.span, &q.app, &q.outcome, q.ts).await.is_err() {
+            if self.record_at(&q.span, &q.app, &q.outcome, q.ts, None).await.is_err() {
                 break;
             }
             sent += 1;

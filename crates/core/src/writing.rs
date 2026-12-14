@@ -5,6 +5,12 @@ use serde::Serialize;
 
 pub const TONES: [&str; 4] = ["neutral", "formal", "casual", "concise"];
 
+/// ISO 639-1 codes the translator accepts as targets.
+pub const LANGS: [&str; 30] = [
+    "ar", "bn", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "jv",
+    "ko", "ms", "nl", "no", "pl", "pt", "ro", "ru", "sv", "th", "tr", "vi",
+];
+
 #[derive(Debug, Serialize)]
 pub struct Translation {
     pub source_lang: String,
@@ -44,7 +50,17 @@ impl Pal {
 
     /// Translate with automatic source detection and a formality setting (F5-AC1/2).
     pub async fn translate(&self, text: &str, target: &str, formality: &str) -> Result<Translation> {
-        let source = detect_lang(text);
+        if !LANGS.contains(&target) && target != "zh" && target != "uk" {
+            bail!("unsupported target language {target}: use an ISO 639-1 code such as en, id, ja");
+        }
+        if !["default", "formal", "informal"].contains(&formality) {
+            bail!("formality must be default, formal or informal");
+        }
+        // Short text fools detection: trust whatlang only when it is confident, else the model says.
+        let guess = whatlang::detect(text)
+            .filter(|i| i.is_reliable())
+            .map(|_| detect_lang(text))
+            .or_else(|| crate::check::detect_among(text, &self.cfg.languages));
         let register = match formality {
             "formal" => "formal: polite wording and formal pronouns (e.g. Indonesian 'Anda', German 'Sie', French 'vous')",
             "informal" => "informal: casual, friendly wording and informal pronouns (e.g. Indonesian 'kamu', German 'du', French 'tu')",
@@ -53,17 +69,24 @@ impl Pal {
         let reply = self
             .llm
             .chat(
-                &format!("You are a professional translator. Translate the text between <<< and >>> from {source} into {target}. Register: {register}. Translate only that text; never translate these instructions. Reply with JSON only: {{\"translation\":\"...\"}}"),
+                &format!("You are a professional translator. Translate the text between <<< and >>> {} into {target}. Register: {register}. Translate only that text; never translate these instructions. Reply with JSON only: {{\"source\":\"<ISO 639-1 code of the original>\",\"translation\":\"...\"}}", guess.as_deref().map(|g| format!("from {g}")).unwrap_or_default()),
                 &format!("<<<\n{text}\n>>>"),
                 0.2,
             )
             .await?;
-        let t = match extract_json(&reply) {
+        let parsed = extract_json(&reply);
+        let source = guess
+            .or_else(|| parsed.as_ref().and_then(|v| v["source"].as_str()).filter(|s| s.len() == 2).map(str::to_lowercase))
+            .unwrap_or_else(|| detect_lang(text));
+        let t = match parsed {
             Some(v) => v["translation"].as_str().map(|s| s.trim().to_string()),
             None => Some(clean(&reply).trim_start_matches("<<<").trim_end_matches(">>>").trim().trim_matches('"').to_string()),
         }
         .filter(|s| !s.is_empty());
-        let Some(t) = t else { bail!("the model returned no translation") };
+        let Some(mut t) = t else { bail!("the model returned no translation") };
+        if target == "id" && formality != "default" {
+            t = indonesian_register(&t, formality == "formal");
+        }
         Ok(Translation { source_lang: source, target_lang: target.into(), formality: formality.into(), text: t })
     }
 
@@ -87,5 +110,55 @@ impl Pal {
         out.dedup();
         out.truncate(3);
         Ok(out)
+    }
+}
+
+/// ponytail: small models ignore the register instruction, so Indonesian (where it is a pronoun
+/// switch) is enforced by rule: formal uses "Anda", informal "kamu". Other languages rely on the
+/// prompt; add a rule here when a language needs it (German Sie/du also changes verbs).
+pub fn indonesian_register(text: &str, formal: bool) -> String {
+    const NOT_POSSESSIVE: [&str; 9] = ["ilmu", "jamu", "temu", "bertemu", "ketemu", "ramu", "kamu", "jemu", "tamu"];
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut word = String::new();
+    let flush = |w: &mut String, out: &mut String| {
+        let lower = w.to_lowercase();
+        let cap = w.chars().next().is_some_and(char::is_uppercase);
+        let rep = if formal {
+            match lower.as_str() {
+                "kamu" | "kau" | "engkau" | "dikau" => Some("Anda".to_string()),
+                l if l.len() > 4 && l.ends_with("mu") && !NOT_POSSESSIVE.contains(&l) => {
+                    Some(format!("{} Anda", &w[..w.len() - 2]))
+                }
+                _ => None,
+            }
+        } else {
+            (lower == "anda").then(|| if cap { "Kamu".to_string() } else { "kamu".to_string() })
+        };
+        out.push_str(rep.as_deref().unwrap_or(w));
+        w.clear();
+    };
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indonesian_register as r;
+
+    #[test]
+    fn indonesian_register_rule() {
+        assert_eq!(r("Kamu tinggal di mana?", true), "Anda tinggal di mana?");
+        assert_eq!(r("Bisa kau kirim laporan?", true), "Bisa Anda kirim laporan?");
+        assert_eq!(r("Terima kasih atas bantuanmu.", true), "Terima kasih atas bantuan Anda.");
+        assert_eq!(r("Saya bertemu tamu dengan ilmu.", true), "Saya bertemu tamu dengan ilmu.");
+        assert_eq!(r("Anda tinggal di mana?", false), "Kamu tinggal di mana?");
     }
 }

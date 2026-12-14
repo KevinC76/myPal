@@ -103,13 +103,14 @@ impl Pal {
             let reply = self
                 .llm
                 .chat(
-                    "Write example sentences that use a language rule correctly. Reply with JSON only: {\"examples\":[\"...\",\"...\",\"...\"]}",
+                    "Write 3 complete example sentences (at least five words each) that use a language rule correctly. Reply with JSON only: {\"examples\":[\"...\",\"...\",\"...\"]}",
                     &format!("Language: {}\nRule: {}\nCorrect form: {}", p.s("lang"), p.s("description"), corrections.join(", ")),
                     0.7,
                 )
                 .await?;
             if let Some(v) = extract_json(&reply) {
-                for t in v["examples"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).take(3) {
+                let sentences = v["examples"].as_array().into_iter().flatten().filter_map(|t| t.as_str());
+                for t in sentences.filter(|t| t.split_whitespace().count() >= 3).take(3) {
                     out.push(Example { text: t.trim().into(), source: "generated".into() });
                 }
             }

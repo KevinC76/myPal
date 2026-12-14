@@ -18,10 +18,12 @@ pub struct Span {
     pub sentence: String,
 }
 
-const SYSTEM: &str = r#"You are a careful proofreader for any language. List every real mistake: spelling, grammar (tense, agreement, articles, plurals), word_choice, punctuation, style. Each mistake is the SHORTEST exact substring of the text that is wrong, plus its replacement. Never return a whole sentence. Never flag correct text.
+const SYSTEM: &str = r#"You are a careful proofreader for any language. List every real mistake: spelling, grammar (tense, agreement, articles, plurals), word_choice, punctuation, style. Each mistake is the SHORTEST exact substring of the text that is wrong, plus its replacement. Never return a whole sentence. Never flag correct text. Never translate: corrections stay in the text's own language.
 Reply with JSON only.
 Example text: "He have two cat and he dont like they."
 Example reply: {"language":"en","mistakes":[{"original":"have","correction":"has","category":"grammar","explanation":"Third person singular takes 'has'."},{"original":"cat","correction":"cats","category":"grammar","explanation":"Plural after 'two'."},{"original":"dont","correction":"doesn't","category":"spelling","explanation":"Contraction needs an apostrophe; third person uses 'doesn't'."},{"original":"they","correction":"them","category":"grammar","explanation":"Object pronoun after a verb."}]}
+Example text: "Saya pergi kepasar karna ibu bilang dimana tokonya."
+Example reply: {"language":"id","mistakes":[{"original":"kepasar","correction":"ke pasar","category":"spelling","explanation":"Kata depan 'ke' ditulis terpisah."},{"original":"karna","correction":"karena","category":"spelling","explanation":"Ejaan baku adalah 'karena'."},{"original":"dimana","correction":"di mana","category":"spelling","explanation":"Kata depan 'di' ditulis terpisah."}]}
 If there are no mistakes reply {"language":"<code>","mistakes":[]}."#;
 
 /// Longest span the agent will underline, in words: longer "mistakes" are rewrites (anti-goal).
@@ -52,6 +54,26 @@ pub fn narrow<'a>(original: &'a str, correction: &str) -> (usize, &'a str, Strin
 }
 
 
+const ISO: [(&str, &str); 18] = [
+    ("eng", "en"), ("ind", "id"), ("zsm", "ms"), ("spa", "es"), ("fra", "fr"), ("deu", "de"), ("por", "pt"),
+    ("ita", "it"), ("nld", "nl"), ("jpn", "ja"), ("kor", "ko"), ("cmn", "zh"), ("rus", "ru"), ("arb", "ar"),
+    ("hin", "hi"), ("tha", "th"), ("vie", "vi"), ("tur", "tr"),
+];
+
+/// Detection restricted to the languages the user writes in: reliable even on a short sentence.
+/// None when none of them are supported by whatlang.
+pub fn detect_among(s: &str, langs: &[String]) -> Option<String> {
+    let allow: Vec<whatlang::Lang> = langs
+        .iter()
+        .filter_map(|l| ISO.iter().find(|(_, two)| two == l).and_then(|(three, _)| whatlang::Lang::from_code(*three)))
+        .collect();
+    if allow.len() < 2 {
+        return None;
+    }
+    let lang = whatlang::Detector::with_allowlist(allow).detect_lang(s)?;
+    ISO.iter().find(|(three, _)| *three == lang.code()).map(|(_, two)| two.to_string())
+}
+
 /// ISO 639-1 code from whatlang's detection.
 pub fn detect_lang(s: &str) -> String {
     let code = whatlang::detect_lang(s).map(|l| l.code()).unwrap_or("eng");
@@ -70,14 +92,21 @@ impl Pal {
         if input.trim().is_empty() {
             return Ok(vec![]);
         }
-        let hint = detect_lang(input);
-        let user = format!("Language hint: {hint}. User writes in: {}.\nText:\n{input}", self.cfg.languages.join(", "));
+        // Short text fools open detection: prefer the user's own languages, else only a confident guess.
+        let hint = detect_among(input, &self.cfg.languages)
+            .or_else(|| whatlang::detect(input).filter(|i| i.is_reliable()).map(|_| detect_lang(input)));
+        let user = format!(
+            "Language hint: {}. User writes in: {}.\nText:\n{input}",
+            hint.as_deref().unwrap_or("detect it"),
+            self.cfg.languages.join(", ")
+        );
         let reply = self.llm.chat(SYSTEM, &user, 0.0).await?;
         let ignored = self.ignored_originals().await.unwrap_or_default();
-        Ok(parse_spans(input, &reply, &hint, &self.cfg.categories, &ignored))
+        Ok(parse_spans(input, &reply, hint.as_deref().unwrap_or("en"), &self.cfg.categories, &ignored))
     }
 
-    /// Originals the user said are not mistakes: dismissed spans and suppressed patterns (F1-AC6, F3-AC4).
+    /// What the user said is not a mistake, as lowercase "original\u{1f}correction" pairs (a dismissed
+    /// pair) or bare originals (every original of a suppressed pattern) (F1-AC6, F3-AC4).
     async fn ignored_originals(&self) -> Result<HashSet<String>> {
         let suppressed: HashSet<String> = self
             .db
@@ -89,13 +118,33 @@ impl Pal {
         // ponytail: scans all mistakes per check; fine for one user's history, index by original if it grows.
         Ok(self
             .db
-            .query("SELECT original, outcome, pattern_id FROM mistakes", vec![])
+            .query("SELECT original, correction, outcome, pattern_id FROM mistakes", vec![])
             .await?
             .iter()
-            .filter(|r| r.s("outcome") == "dismissed" || suppressed.contains(&r.s("pattern_id")))
-            .map(|r| r.s("original").to_lowercase())
+            .filter_map(|r| {
+                if r.s("outcome") == "dismissed" {
+                    Some(ignore_key(&r.s("original"), &r.s("correction")))
+                } else if suppressed.contains(&r.s("pattern_id")) {
+                    Some(r.s("original").to_lowercase())
+                } else {
+                    None
+                }
+            })
             .collect())
     }
+}
+
+pub fn ignore_key(original: &str, correction: &str) -> String {
+    format!("{}\u{1f}{}", original.to_lowercase(), correction.to_lowercase())
+}
+
+/// `sentence` with every span located in it fixed (for recording a whole check at once).
+pub fn fix_all(sentence: &str, spans: &[Span]) -> String {
+    let mut out = sentence.to_string();
+    for s in spans.iter().filter(|s| s.sentence == sentence) {
+        out = out.replacen(&s.original, &s.correction, 1);
+    }
+    out
 }
 
 /// Validate the model's reply against the real text. Pure, so it is unit-tested.
@@ -115,7 +164,7 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
         if original.is_empty() || original == correction || !enabled.contains(&category) {
             continue;
         }
-        if ignored.contains(&original.to_lowercase()) {
+        if ignored.contains(&original.to_lowercase()) || ignored.contains(&ignore_key(original, correction)) {
             continue;
         }
         // Locate the first occurrence not already claimed by an earlier span.
@@ -187,6 +236,11 @@ mod tests {
         let reply = r#"{"mistakes":[{"original":"go","correction":"goes","category":"grammar"}]}"#;
         let ignored: HashSet<String> = ["go".to_string()].into();
         assert!(parse_spans(input, reply, "en", &all(), &ignored).is_empty());
+        // A dismissed pair only hides that pair.
+        let dismissed: HashSet<String> = [ignore_key("go", "went")].into();
+        assert_eq!(parse_spans(input, reply, "en", &all(), &dismissed).len(), 1);
+        let dismissed: HashSet<String> = [ignore_key("Go", "GOES")].into();
+        assert!(parse_spans(input, reply, "en", &all(), &dismissed).is_empty());
         assert!(parse_spans(input, reply, "en", &["spelling".into()], &HashSet::new()).is_empty());
         assert!(parse_spans(input, "garbage", "en", &all(), &HashSet::new()).is_empty());
         assert_eq!(parse_spans(input, reply, "en", &all(), &HashSet::new())[0].language, "en");
@@ -199,6 +253,14 @@ mod tests {
         assert_eq!(narrow("I like cats", "I really like cats"), (0, "I", "I really".into()));
         let long = "Kemarin saya pergi ke pasar dan membeli sayur sayuran yang segar.";
         assert_eq!(narrow(long, "Kemarin saya pergi ke pasar dan membeli sayur yang segar.").1, "sayur sayuran");
+    }
+
+    #[test]
+    fn detects_among_user_languages() {
+        let langs = ["en".to_string(), "id".to_string()];
+        assert_eq!(detect_among("Aku tidak bisa datang karna aku sakit.", &langs).as_deref(), Some("id"));
+        assert_eq!(detect_among("They was very happy.", &langs).as_deref(), Some("en"));
+        assert_eq!(detect_among("Where do you live?", &langs).as_deref(), Some("en"));
     }
 
     #[test]

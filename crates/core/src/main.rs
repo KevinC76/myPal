@@ -111,7 +111,12 @@ async fn run(cmd: Cmd) -> Result<Value> {
             let mut recorded = vec![];
             if let Some(outcome) = record {
                 for s in &spans {
-                    recorded.push(pal.record_or_queue(s, &app, &outcome).await?);
+                    // Every span of this check gets the same outcome, so the corrected sentence has them all fixed.
+                    let corrected = mypal_core::fix_all(&s.sentence, &spans);
+                    recorded.push(match pal.record_corrected(s, &app, &outcome, &corrected).await {
+                        Ok(m) => Some(m),
+                        Err(_) => pal.record_or_queue(s, &app, &outcome).await?,
+                    });
                 }
             }
             json!({"spans": spans, "recorded": recorded})

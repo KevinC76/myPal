@@ -19,6 +19,11 @@ use std::sync::Arc;
 type S = State<Arc<Shared>>;
 type R = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
+/// Bad input is the caller's error: 400, never 500.
+fn bad(msg: String) -> R {
+    Err((StatusCode::BAD_REQUEST, Json(json!({"error": msg}))))
+}
+
 fn ok<T: serde::Serialize>(v: anyhow::Result<T>) -> R {
     v.map(|v| Json(serde_json::to_value(v).unwrap_or(Value::Null)))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("{e:#}")}))))
@@ -102,7 +107,7 @@ struct Act {
 /// Drive the correction card without a mouse: open <mark index>, accept, dismiss, improve, pick <rewrite index>.
 async fn agent_act(State(s): S, Json(b): Json<Act>) -> R {
     if !["open", "accept", "dismiss", "improve", "pick", "close"].contains(&b.action.as_str()) {
-        return ok::<Value>(Err(anyhow::anyhow!("unknown action {}", b.action)));
+        return bad(format!("unknown action {}", b.action));
     }
     s.ui.lock().unwrap().actions.push((b.action.clone(), b.index));
     ok(Ok(json!({"queued": b.action})))
@@ -177,7 +182,11 @@ struct Imp {
 }
 
 async fn improve(State(s): S, Json(b): Json<Imp>) -> R {
-    ok(s.pal.read().await.improve(&b.text, b.tone.as_deref().unwrap_or("neutral")).await)
+    let tone = b.tone.as_deref().unwrap_or("neutral");
+    if !mypal_core::writing::TONES.contains(&tone) {
+        return bad(format!("tone must be one of {}", mypal_core::writing::TONES.join(", ")));
+    }
+    ok(s.pal.read().await.improve(&b.text, tone).await)
 }
 
 #[derive(Deserialize)]
@@ -188,7 +197,14 @@ struct Tr {
 }
 
 async fn translate(State(s): S, Json(b): Json<Tr>) -> R {
-    ok(s.pal.read().await.translate(&b.text, &b.to, b.formality.as_deref().unwrap_or("default")).await)
+    let formality = b.formality.as_deref().unwrap_or("default");
+    if !(mypal_core::writing::LANGS.contains(&b.to.as_str()) || ["zh", "uk"].contains(&b.to.as_str())) {
+        return bad(format!("unsupported target language {}", b.to));
+    }
+    if !["default", "formal", "informal"].contains(&formality) {
+        return bad("formality must be default, formal or informal".into());
+    }
+    ok(s.pal.read().await.translate(&b.text, &b.to, formality).await)
 }
 
 #[derive(Deserialize)]
@@ -280,7 +296,7 @@ async fn delete(State(s): S, Json(b): Json<Del>) -> R {
         "pattern" => pal.delete_pattern(&id).await.map(|_| json!({"deleted": 1})),
         "range" => pal.delete_range(b.from.unwrap_or(0), b.to.unwrap_or(0)).await.map(|n| json!({"deleted": n})),
         "all" => pal.delete_all().await.map(|_| json!({"deleted": "all"})),
-        k => Err(anyhow::anyhow!("unknown delete kind {k}")),
+        k => return bad(format!("unknown delete kind {k}")),
     })
 }
 

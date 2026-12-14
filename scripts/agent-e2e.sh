@@ -63,8 +63,10 @@ fi
 ax type "$pid" " They was very happy. "
 if i=$(wait_marks was); then
   act "{\"action\":\"open\",\"index\":$i}"; sleep 0.6; act '{"action":"dismiss"}'; sleep 2
-  out=$(get "/api/mistakes?limit=5" | field "next((m['outcome'] for m in d if m['original']=='was'), '')")
-  [ "$out" = "dismissed" ] && ok "Dismiss recorded" || bad "Dismiss recorded" "outcome=$out"
+  id=$(get "/api/mistakes?limit=5" | field "next((m['id'] for m in d if m['original']=='was' and m['outcome']=='dismissed'), '')")
+  [ -n "$id" ] && ok "Dismiss recorded" || bad "Dismiss recorded" "no dismissed row"
+  # A dismissal hides that pair from future checks; remove it so the test can run again.
+  [ -n "$id" ] && curl -s -H "x-mypal-token: $T" -H 'content-type: application/json' "$A/api/delete" -d "{\"kind\":\"mistake\",\"id\":\"$id\"}" >/dev/null
 else
   bad "second mistake underlined (was -> were)" "no mark"
 fi
