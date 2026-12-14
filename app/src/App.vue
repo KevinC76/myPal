@@ -38,7 +38,7 @@ const needsSetup = computed(() => status.value && (!status.value.meridian_key ||
 
 <template>
   <header class="bar">
-    <a class="wordmark" href="#/mistakes" aria-label="myPal, mistakes">myPal</a>
+    <a class="wordmark" href="#/mistakes" aria-label="myPal, mistakes"><img src="/favicon.png" width="28" height="28" alt="" />myPal</a>
     <nav class="tabs" aria-label="Views">
       <a v-for="(n, key) in names" :key="key" :href="`#/${key}`" :aria-current="route.view === key ? 'page' : undefined">{{ n }}</a>
     </nav>

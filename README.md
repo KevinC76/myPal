@@ -1,36 +1,103 @@
-# Meridian x Chiron — Writing Assistant
+<p align="center"><img src="docs/assets/logo-256.png" width="128" height="128" alt="myPal logo: a smiling bear"></p>
 
-> Working name. Final product name is TBD.
+# myPal — a writing assistant that learns your mistakes
 
-A background writing assistant for macOS that learns *your* mistakes. Like Grammarly, it watches
-the text field you are typing in and underlines errors inline. Unlike Grammarly, every mistake is
-remembered: recurring patterns surface as "common mistakes", practice is generated from your own
-history, and because checking is done by an LLM it works in any language. The desktop app adds a
-DeepL-style translator, sentence/word improvement, and a goal mode for deliberate learning.
+> Working name (repository `myPal`).
+
+A background writing assistant for macOS. Like Grammarly, it watches the text field you are typing
+in and underlines mistakes in place. Unlike Grammarly, it remembers every mistake: recurring
+patterns show up as your common mistakes, practice is built from your own history, and because
+checking is done by an LLM it works in any language. The desktop app adds a DeepL-style
+translator, sentence and word improvement, and a goal mode for deliberate learning.
 
 It is a showcase for the Gaussian stack: **GaussMeridian** routes every LLM call, and **ChironDB**
-stores everything (relational, vector, BM25/hybrid, graph and temporal in one engine). Meridian
-itself is planned to run on ChironDB, so no third-party infrastructure is required.
+stores everything (relational tables, vectors, and BM25 + vector hybrid search in one engine).
 
-Open source and self-contained: ChironDB and Meridian come with the repository as a Docker
-Compose stack, and the agent and app run natively on the Mac. The planned quickstart is:
+## Quickstart
+
+Needs Docker (Docker Desktop, OrbStack or Colima), Rust, Node 18+ and the Xcode command line tools.
 
 ```bash
-git clone <repo-url> && cd <repo>
+git clone https://github.com/KevinC76/myPal.git && cd myPal
 cp .env.example .env
 docker compose up -d     # ChironDB + Meridian
-scripts/smoke.sh         # check the stack
-make run                 # agent + desktop app (not built yet)
+make run                 # build, first-run setup, open the app (it starts the agent)
 ```
 
-Bring an LLM provider key (or a local Ollama endpoint) in `.env`; without one Meridian uses its
-mock provider (demo mode). The same stack can run on another host and the app can point there.
+`make run` creates a local Meridian account and API key (stored in the macOS Keychain) and the
+ChironDB schema the first time. Then grant myPal **Accessibility** access when macOS asks
+(System Settings › Privacy and Security › Accessibility); Settings in the app walks through it.
+
+> The `kevinchiputra/chirondb:0.7.5` image is not published yet; until it is, build it from the
+> ChironDB OSS repository at release 0.7.5 (see `docs/requirements.md`, Risks).
+
+### An LLM for Meridian
+
+Without a provider Meridian answers from its mock provider and the app shows **demo mode**. Pick one:
+
+- **A provider key** in `.env` (Gemini is the one Meridian 3.0.0 routes reliably), then
+  `docker compose up -d meridian`.
+- **A local model**, no key and no spend: llama.cpp with a chat GGUF and an embedding GGUF.
+
+  ```bash
+  brew install llama.cpp
+  CHAT_GGUF=/path/Qwen3-1.7B-Q4_K_M.gguf EMBED_GGUF=/path/Qwen3-Embedding-0.6B-Q8_0.gguf scripts/local-llm/run.sh
+  ```
+
+  Then set `OPENAI_BASE_URL=http://host.docker.internal:8081/v1` and `OPENAI_API_KEY=local-llama`
+  in `.env` and run `docker compose up -d meridian`. `scripts/local-llm/compat.py` fixes the two
+  places where Meridian 3.0.0 and llama.cpp disagree. A 1.7B model works but misses some
+  mistakes; a larger or hosted model checks better.
+
+## Using it
+
+- **While you write, in any app:** mistakes get a red underline after you pause. Click one for the
+  card: Accept replaces it, Dismiss teaches myPal it was not a mistake, Improve offers rewrites of
+  the sentence. ⌃⌥⌘K checks the selected text in apps that hide text positions; ⌃⌥⌘P pauses.
+  Password fields and the apps listed in Settings are never read.
+- **The app** (menu bar › Open myPal): *Mistakes* (your recurring patterns, trends, examples of
+  correct use), *Translate*, *Improve*, *Goals* (practice from your own mistakes, spaced review)
+  and *Settings* (connection, languages, categories, apps never read, export, import, delete).
+- **The CLI**, for scripts: `target/debug/mypal --help`. Every command prints JSON, e.g.
+  `mypal check "She go home." --record accepted`, `mypal patterns --days 30`,
+  `mypal translate "Selamat pagi" --to en`.
+
+## Tests
+
+```bash
+cargo test                 # unit tests (span validation, sentence splitting, JSON extraction, …)
+scripts/smoke.sh           # the compose stack: ChironDB SQL/vector/hybrid, Meridian end to end
+make e2e                   # the agent in TextEdit: underline, card, Accept, Dismiss, Improve
+CLAUDE_CONFIG_DIR=~/.claude make claude-test   # every feature, tested by Claude Code
+```
+
+`make claude-test` runs `claude -p` with the brief in `tests/claude-e2e.md`: Claude exercises
+each feature's acceptance criteria through the CLI, the local API and the scripts, and writes a
+report to `tests/results/`.
+
+## Brand
+
+The logo (`docs/assets/logo.png`, app icons in `app/src-tauri/icons`) sets the palette, declared
+once as tokens in `app/src/styles/tokens.css`:
+
+| Role | Colour | Hex | Used for |
+| --- | --- | --- | --- |
+| Primary | Warm Honey Beige | `#D9B68C` | Primary buttons, selected choices |
+| Secondary | Soft Oat Cream | `#EFE3D0` | Panels, selected tab, quiet surfaces |
+| Dark | Roasted Cocoa | `#4E3328` | Text, icons, rules |
+| Warm | Toasted Caramel | `#A67B5B` | Hover edges, focus ring, trend bars |
+| Background (light) | Pure Milk | `#FAF7F2` | App canvas |
+| Background (dark) | Deep Espresso | `#1E1612` | Dark mode canvas (follows the system setting) |
+| Pop | Blush Apricot | `#E89B7B` | Notices, "improving" and "correct" tags |
 
 ## Status
 
-Requirements stage. No product code yet (`make run` does not exist). The backend stack in
-`docker-compose.yml` runs and passes `scripts/smoke.sh` (21/21) on an Apple Silicon Mac with a
-locally built ChironDB 0.7.5 image, which is not published yet. a test host not tested yet.
+Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian; results
+are in [tests/results](tests/results). Not done yet: a signed release (`.dmg`, LaunchAgent
+install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
+repository), testing on a test host, and the license files for publishing.
 
 - [Requirements](docs/requirements.md) — what it does, acceptance criteria, targets, phases.
-- [Tech stack and architecture](docs/tech-stack.md) — components, data model, Meridian–ChironDB contract.
+- [Tech stack and architecture](docs/tech-stack.md) — components as built, data model, contracts.
+
+Licensed AGPL-3.0 (ChironDB, its client and Meridian are AGPL-3.0).
