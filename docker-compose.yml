@@ -15,7 +15,7 @@ name: meridian-x-chiron
 
 services:
   chirondb:
-    image: kevinchiputra/chirondb:${CHIRONDB_TAG:-0.1.0-beta.3}
+    image: kevinchiputra/chirondb:${CHIRONDB_TAG:-0.7.5}
     restart: unless-stopped
     stop_grace_period: 15s
     ports:

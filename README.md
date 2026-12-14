@@ -18,7 +18,8 @@ Compose stack, and the agent and app run natively on the Mac. The planned quicks
 ```bash
 git clone <repo-url> && cd <repo>
 cp .env.example .env
-docker compose up -d     # ChironDB + Meridian (defined, not yet tested)
+docker compose up -d     # ChironDB + Meridian
+scripts/smoke.sh         # check the stack
 make run                 # agent + desktop app (not built yet)
 ```
 
@@ -27,8 +28,9 @@ mock provider (demo mode). The same stack can run on another host and the app ca
 
 ## Status
 
-Requirements stage. No product code yet. `docker-compose.yml` defines the backend stack; it has not been started
-and tested yet (planned on this Mac and on a test host). `make run` does not exist yet.
+Requirements stage. No product code yet (`make run` does not exist). The backend stack in
+`docker-compose.yml` runs and passes `scripts/smoke.sh` (21/21) on an Apple Silicon Mac with a
+locally built ChironDB 0.7.5 image, which is not published yet. a test host not tested yet.
 
 - [Requirements](docs/requirements.md) — what it does, acceptance criteria, targets, phases.
 - [Tech stack and architecture](docs/tech-stack.md) — components, data model, Meridian–ChironDB contract.
