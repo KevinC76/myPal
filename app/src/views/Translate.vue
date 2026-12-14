@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { api } from '../api'
+import { api, LANGUAGES } from '../api'
 import { route, setQuery } from '../route'
 
 interface Translation { source_lang: string; target_lang: string; formality: string; text: string }
 
-const targets = [['en', 'English'], ['id', 'Indonesian'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese'], ['zh', 'Chinese'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ko', 'Korean']]
+const targets = LANGUAGES
 const names = Object.fromEntries(targets)
 const to = computed(() => route.value.query.to ?? 'en')
 const formality = computed(() => route.value.query.formality ?? 'default')

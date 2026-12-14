@@ -101,6 +101,8 @@ for _ in $(seq 1 40); do
   [ "$n" -ge 2 ] && break; sleep 0.5
 done
 if [ "$n" -ge 2 ]; then
+  chips=$(get /api/agent | field "sum(1 for m in d['marks'] if m['sentence']=='$S' and m.get('chip'))")
+  [ "$chips" -ge 2 ] && ok "each underline has a suggestion chip" || bad "each underline has a suggestion chip" "$chips chips"
   for _ in 1 2; do
     i=$(get /api/agent | field "next((i for i,m in enumerate(d['marks']) if m['original'] in ('go','school')), '')")
     [ -n "$i" ] || break

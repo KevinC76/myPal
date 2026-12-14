@@ -209,7 +209,7 @@ struct Tr {
 
 async fn translate(State(s): S, Json(b): Json<Tr>) -> R {
     let formality = b.formality.as_deref().unwrap_or("default");
-    if !(mypal_core::writing::LANGS.contains(&b.to.as_str()) || ["zh", "uk"].contains(&b.to.as_str())) {
+    if !mypal_core::writing::LANGS.contains(&b.to.as_str()) {
         return bad(format!("unsupported target language {}", b.to));
     }
     if !["default", "formal", "informal"].contains(&formality) {

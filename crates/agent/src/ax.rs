@@ -2,6 +2,7 @@
 use core_foundation::base::{CFEqual, CFGetTypeID, CFRelease, CFRetain, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
+use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::geometry::CGRect;
 use std::ffi::c_void;
@@ -102,6 +103,35 @@ impl Element {
             return None;
         }
         Some(unsafe { CFString::wrap_under_get_rule(o.0 as CFStringRef) }.to_string())
+    }
+
+    /// The field's text. Catalyst apps (WhatsApp, Messages) give no `AXValue`, only the
+    /// character count and `AXStringForRange`, so fall back to those.
+    pub fn text(&self) -> String {
+        if let Some(v) = self.string("AXValue") {
+            return v;
+        }
+        let n = self
+            .copy("AXNumberOfCharacters")
+            .filter(|o| unsafe { CFGetTypeID(o.0) } == CFNumber::type_id())
+            .and_then(|o| unsafe { CFNumber::wrap_under_get_rule(o.0 as _) }.to_i64())
+            .unwrap_or(0);
+        if n <= 0 {
+            return String::new();
+        }
+        let range = CFRange { location: 0, length: n as isize };
+        let param = Owned(unsafe { AXValueCreate(AX_VALUE_CFRANGE, &range as *const _ as *const c_void) });
+        let mut out: CFTypeRef = std::ptr::null();
+        let attr = cfstr("AXStringForRange");
+        let err = unsafe { AXUIElementCopyParameterizedAttributeValue(self.0, attr.as_concrete_TypeRef(), param.0, &mut out) };
+        if err != 0 || out.is_null() {
+            return String::new();
+        }
+        let o = Owned(out);
+        if unsafe { CFGetTypeID(o.0) } != CFString::type_id() {
+            return String::new();
+        }
+        unsafe { CFString::wrap_under_get_rule(o.0 as CFStringRef) }.to_string()
     }
 
     pub fn pid(&self) -> i32 {

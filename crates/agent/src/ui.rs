@@ -8,7 +8,7 @@ use block2::RcBlock;
 use mypal_core::{text, Span};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::RefCell;
@@ -36,7 +36,9 @@ struct Agent {
     shared: Arc<Shared>,
     rt: Handle,
     handler: Retained<Handler>,
-    overlay: Retained<NSWindow>,
+    /// One transparent overlay per screen: with "Displays have separate Spaces" (the macOS default)
+    /// a window spanning two displays is shown on one of them only.
+    overlays: Vec<Retained<NSWindow>>,
     card: Retained<NSPanel>,
     status_title: Retained<NSMenuItem>,
     pause_item: Retained<NSMenuItem>,
@@ -50,7 +52,10 @@ struct Agent {
     checked: HashSet<String>,
     marks: Vec<Mark>,
     next_id: u64,
-    drawn: Vec<(i64, i64, i64)>,
+    drawn: Vec<(u64, i64, i64, i64)>,
+    /// Suggestion chips (the myPal paw plus the suggested word) under each underline, screen coords.
+    chips: Vec<(u64, NSRect)>,
+    logo: Option<Retained<NSImage>>,
     card_mark: Option<u64>,
     rewrites: Vec<String>,
     asked_trust: bool,
@@ -132,6 +137,19 @@ fn ns(s: &str) -> Retained<NSString> {
 }
 
 /// Height of the primary screen: AX uses a top-left origin on it, Cocoa a bottom-left one.
+/// The myPal logo, drawn in each suggestion chip.
+fn logo() -> Option<Retained<NSImage>> {
+    let data = NSData::with_bytes(include_bytes!("../../../app/public/favicon.png"));
+    let img = NSImage::initWithData(NSImage::alloc(), &data)?;
+    img.setSize(NSSize::new(14.0, 14.0));
+    Some(img)
+}
+
+fn srgb(hex: u32) -> Retained<NSColor> {
+    let c = |s: u32| ((hex >> s) & 0xff) as f64 / 255.0;
+    NSColor::colorWithSRGBRed_green_blue_alpha(c(16), c(8), c(0), 1.0)
+}
+
 fn primary_height(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height).unwrap_or(0.0)
 }
@@ -147,34 +165,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
     });
     let handler = Handler::new(mtm);
 
-    // Overlay: transparent, click-through, spans every screen, above normal windows.
-    let mut union = NSRect::ZERO;
-    for s in NSScreen::screens(mtm).iter() {
-        let f = s.frame();
-        union = if union.size.width == 0.0 { f } else { union_rect(union, f) };
-    }
-    let overlay = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            mtm.alloc(),
-            union,
-            NSWindowStyleMask::Borderless,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    overlay.setOpaque(false);
-    overlay.setBackgroundColor(Some(&NSColor::clearColor()));
-    overlay.setIgnoresMouseEvents(true);
-    overlay.setHasShadow(false);
-    overlay.setLevel(NSStatusWindowLevel);
-    overlay.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
-    unsafe { overlay.setReleasedWhenClosed(false) };
-    overlay.orderFrontRegardless();
+    let overlays = make_overlays(mtm);
 
     // Card: a HUD panel that never takes focus from the app being typed in (F1-AC5).
     let card = {
@@ -248,7 +239,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             shared,
             rt,
             handler,
-            overlay,
+            overlays,
             card,
             status_title,
             pause_item,
@@ -263,6 +254,8 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             marks: vec![],
             next_id: 1,
             drawn: vec![],
+            chips: vec![],
+            logo: logo(),
             card_mark: None,
             rewrites: vec![],
             asked_trust: false,
@@ -278,12 +271,41 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
     app.run();
 }
 
-fn union_rect(a: NSRect, b: NSRect) -> NSRect {
-    let x0 = a.origin.x.min(b.origin.x);
-    let y0 = a.origin.y.min(b.origin.y);
-    let x1 = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
-    let y1 = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
-    NSRect::new(NSPoint::new(x0, y0), NSSize::new(x1 - x0, y1 - y0))
+/// Transparent, click-through overlays above normal windows, one per screen.
+fn make_overlays(mtm: MainThreadMarker) -> Vec<Retained<NSWindow>> {
+    NSScreen::screens(mtm)
+        .iter()
+        .map(|screen| {
+            let w = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    mtm.alloc(),
+                    screen.frame(),
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            w.setOpaque(false);
+            w.setBackgroundColor(Some(&NSColor::clearColor()));
+            w.setIgnoresMouseEvents(true);
+            w.setHasShadow(false);
+            w.setLevel(NSStatusWindowLevel);
+            w.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            unsafe { w.setReleasedWhenClosed(false) };
+            w.setFrame_display(screen.frame(), false);
+            w.orderFrontRegardless();
+            w
+        })
+        .collect()
+}
+
+fn contains(r: NSRect, x: f64, y: f64) -> bool {
+    x >= r.origin.x && x < r.origin.x + r.size.width && y >= r.origin.y && y < r.origin.y + r.size.height
 }
 
 fn utf16_slice(s: &str, start: usize, len: usize) -> Option<String> {
@@ -364,7 +386,7 @@ impl Agent {
             self.leave_element();
             return;
         }
-        let value = el.string("AXValue").unwrap_or_default();
+        let value = el.text();
         if self.element.as_ref() != Some(&el) {
             self.leave_element();
             // Text already in the field is not sent: only what the user writes now (privacy rules).
@@ -403,6 +425,7 @@ impl Agent {
                 "original": m.span.original, "correction": m.span.correction, "category": m.span.category,
                 "sentence": m.sentence,
                 "rect": m.rect.map(|r| [r.origin.x, r.origin.y, r.size.width, r.size.height]),
+                "chip": self.chips.iter().find(|(id, _)| *id == m.id).map(|(_, r)| [r.origin.x, r.origin.y, r.size.width, r.size.height]),
             }))
             .collect();
         self.shared.ui.lock().unwrap().agent = serde_json::json!({
@@ -511,20 +534,38 @@ impl Agent {
     }
 
     fn draw(&mut self) {
-        let lines: Vec<(i64, i64, i64)> = self
+        let lines: Vec<(u64, i64, i64, i64)> = self
             .marks
             .iter()
-            .filter_map(|m| m.rect)
-            .map(|r| (r.origin.x as i64, r.origin.y as i64, r.size.width as i64))
+            .filter_map(|m| m.rect.map(|r| (m.id, r.origin.x as i64, r.origin.y as i64, r.size.width as i64)))
             .collect();
+        // Screens plugged in, removed or rearranged: rebuild the overlays and draw again.
+        let screens: Vec<NSRect> = NSScreen::screens(self.mtm).iter().map(|s| s.frame()).collect();
+        let current: Vec<NSRect> = self.overlays.iter().map(|w| w.frame()).collect();
+        if screens != current {
+            for w in &self.overlays {
+                w.orderOut(None);
+            }
+            self.overlays = make_overlays(self.mtm);
+            self.drawn.clear();
+        }
         if lines == self.drawn {
             return;
         }
-        let win = self.overlay.frame().origin;
-        let Some(view) = self.overlay.contentView() else { return };
-        view.setSubviews(&NSArray::new());
+        for w in &self.overlays {
+            if let Some(v) = w.contentView() {
+                v.setSubviews(&NSArray::new());
+            }
+        }
         let color = NSColor::systemRedColor().colorWithAlphaComponent(0.85);
-        for &(x, y, w) in &lines {
+        // Chip colours from the app palette: ivory pill, hairline, near-black word.
+        let (ivory, rule, ink) = (srgb(0xF9F6EF), srgb(0xDDD6C8), srgb(0x1F1C18));
+        self.chips.clear();
+        for &(id, x, y, w) in &lines {
+            // The overlay of the screen this mark is on.
+            let Some(ov) = self.overlays.iter().find(|o| contains(o.frame(), x as f64, y as f64)).or(self.overlays.first()) else { continue };
+            let win = ov.frame().origin;
+            let Some(view) = ov.contentView() else { continue };
             let frame = NSRect::new(NSPoint::new(x as f64 - win.x, y as f64 - win.y - 1.0), NSSize::new(w as f64, 2.0));
             let line = NSBox::initWithFrame(self.mtm.alloc(), frame);
             line.setBoxType(NSBoxType::Custom);
@@ -532,6 +573,33 @@ impl Agent {
             line.setBorderWidth(0.0);
             line.setFillColor(&color);
             view.addSubview(&line);
+
+            // The paw: logo + suggested word just under the underline; a click on it accepts.
+            let Some(m) = self.marks.iter().find(|m| m.id == id) else { continue };
+            let word = if m.span.correction.is_empty() { "delete".to_string() } else { m.span.correction.clone() };
+            let label = NSTextField::labelWithString(&ns(&word), self.mtm);
+            label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
+            label.setTextColor(Some(&ink));
+            let ls = label.fittingSize();
+            let (pad, icon, gap, h) = (6.0, 14.0, 4.0, 20.0);
+            let cw = pad + icon + gap + ls.width + pad;
+            let (cx, cy) = (x as f64, y as f64 - 4.0 - h);
+            let pill = NSBox::initWithFrame(self.mtm.alloc(), NSRect::new(NSPoint::new(cx - win.x, cy - win.y), NSSize::new(cw, h)));
+            pill.setBoxType(NSBoxType::Custom);
+            pill.setTitlePosition(NSTitlePosition::NoTitle);
+            pill.setCornerRadius(h / 2.0);
+            pill.setBorderWidth(1.0);
+            pill.setBorderColor(&rule);
+            pill.setFillColor(&ivory);
+            view.addSubview(&pill);
+            if let Some(logo) = &self.logo {
+                let iv = NSImageView::imageViewWithImage(logo, self.mtm);
+                iv.setFrame(NSRect::new(NSPoint::new(cx + pad - win.x, cy + (h - icon) / 2.0 - win.y), NSSize::new(icon, icon)));
+                view.addSubview(&iv);
+            }
+            label.setFrame(NSRect::new(NSPoint::new(cx + pad + icon + gap - win.x, cy + (h - ls.height) / 2.0 - win.y), ls));
+            view.addSubview(&label);
+            self.chips.push((id, NSRect::new(NSPoint::new(cx, cy), NSSize::new(cw, h))));
         }
         self.drawn = lines;
     }
@@ -539,6 +607,13 @@ impl Agent {
     fn on_click(&mut self, p: NSPoint) {
         if std::env::var("MYPAL_DEBUG").is_ok() {
             eprintln!("click at {:?}", (p.x, p.y));
+        }
+        // A click on a suggestion chip takes the suggestion at once.
+        let inside = |r: &NSRect| p.x >= r.origin.x && p.x <= r.origin.x + r.size.width && p.y >= r.origin.y && p.y <= r.origin.y + r.size.height;
+        if let Some(&(id, _)) = self.chips.iter().find(|(_, r)| inside(r)) {
+            self.card_mark = Some(id);
+            self.accept();
+            return;
         }
         let hit = self.marks.iter().find(|m| {
             m.rect.is_some_and(|r| {
@@ -640,7 +715,7 @@ impl Agent {
     fn accept(&mut self) {
         let Some(m) = self.take_card_mark() else { return self.hide_card() };
         if let Some(el) = self.element.clone() {
-            let value = el.string("AXValue").unwrap_or_default();
+            let value = el.text();
             if let Some(r) = Self::range_of(&m, &value) {
                 if el.replace(r, &m.span.correction) {
                     // Siblings in the same sentence now live in the corrected sentence.
@@ -655,7 +730,7 @@ impl Agent {
                         }
                     }
                     self.checked.insert(new_sentence);
-                    self.last_value = el.string("AXValue").unwrap_or_default();
+                    self.last_value = el.text();
                     self.last_change = Instant::now();
                 } else {
                     // App refused the edit (no settable range): put the fix on the clipboard.
@@ -694,13 +769,13 @@ impl Agent {
         let Some(rw) = self.rewrites.get(i as usize).cloned() else { return };
         let Some(m) = self.take_card_mark() else { return };
         if let Some(el) = self.element.clone() {
-            let value = el.string("AXValue").unwrap_or_default();
+            let value = el.text();
             if let Some(pos) = value.find(&m.sentence) {
                 let r = ax::CFRange { location: text::utf16_at(&value, pos) as isize, length: text::utf16_len(&m.sentence) as isize };
                 if el.replace(r, &rw) {
                     self.checked.insert(rw);
                     self.marks.retain(|o| o.sentence != m.sentence);
-                    self.last_value = el.string("AXValue").unwrap_or_default();
+                    self.last_value = el.text();
                 }
             }
         }

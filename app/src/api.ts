@@ -25,6 +25,20 @@ export interface Progress { pattern_id: string; description: string; drills_pass
 export interface Status { mode: string; chirondb: { ok: boolean; version?: string; error?: string; fix?: string }; meridian: { ok: boolean; error?: string; fix?: string }; meridian_key: boolean; demo_mode: boolean; embed_dim: number; counts: Record<string, number>; queued: number; paused: boolean }
 export interface Config { mode: string; meridian_url: string; chirondb_url: string; chat_model: string; embed_model: string; embed_dim: number; demo_mode: boolean; languages: string[]; categories: string[]; denylist: string[]; debounce_ms: number; paused: boolean; pattern_threshold: number }
 
+/** Translation targets (the core's LANGS), English and Indonesian first, then by name. */
+export const LANGUAGES: [string, string][] = [
+  ['en', 'English'], ['id', 'Indonesian'],
+  ...([
+    ['ar', 'Arabic'], ['bg', 'Bulgarian'], ['bn', 'Bengali'], ['cs', 'Czech'], ['da', 'Danish'], ['de', 'German'],
+    ['el', 'Greek'], ['es', 'Spanish'], ['fa', 'Persian'], ['fi', 'Finnish'], ['fr', 'French'], ['he', 'Hebrew'],
+    ['hi', 'Hindi'], ['hr', 'Croatian'], ['hu', 'Hungarian'], ['it', 'Italian'], ['ja', 'Japanese'], ['jv', 'Javanese'],
+    ['ko', 'Korean'], ['ms', 'Malay'], ['nl', 'Dutch'], ['no', 'Norwegian'], ['pl', 'Polish'], ['pt', 'Portuguese'],
+    ['ro', 'Romanian'], ['ru', 'Russian'], ['sk', 'Slovak'], ['su', 'Sundanese'], ['sv', 'Swedish'], ['sw', 'Swahili'],
+    ['ta', 'Tamil'], ['th', 'Thai'], ['tl', 'Filipino'], ['tr', 'Turkish'], ['uk', 'Ukrainian'], ['ur', 'Urdu'],
+    ['vi', 'Vietnamese'], ['zh', 'Chinese'],
+  ] as [string, string][]).sort((a, b) => a[1].localeCompare(b[1])),
+]
+
 export const CATEGORIES = ['spelling', 'grammar', 'word_choice', 'punctuation', 'style']
 export const label = (c: string) => c.replace('_', ' ')
 export const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })

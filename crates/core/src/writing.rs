@@ -11,16 +11,19 @@ pub fn lang_name(code: &str) -> &str {
         "hi" => "Hindi", "hu" => "Hungarian", "id" => "Indonesian", "it" => "Italian", "ja" => "Japanese",
         "jv" => "Javanese", "ko" => "Korean", "ms" => "Malay", "nl" => "Dutch", "no" => "Norwegian", "pl" => "Polish",
         "pt" => "Portuguese", "ro" => "Romanian", "ru" => "Russian", "sv" => "Swedish", "th" => "Thai",
-        "tr" => "Turkish", "vi" => "Vietnamese", "zh" => "Chinese", "uk" => "Ukrainian", other => other,
+        "tr" => "Turkish", "vi" => "Vietnamese", "zh" => "Chinese", "uk" => "Ukrainian", "tl" => "Filipino",
+        "sw" => "Swahili", "ur" => "Urdu", "ta" => "Tamil", "su" => "Sundanese", "bg" => "Bulgarian",
+        "hr" => "Croatian", "sk" => "Slovak", other => other,
     }
 }
 
 pub const TONES: [&str; 4] = ["neutral", "formal", "casual", "concise"];
 
 /// ISO 639-1 codes the translator accepts as targets.
-pub const LANGS: [&str; 30] = [
-    "ar", "bn", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "jv",
-    "ko", "ms", "nl", "no", "pl", "pt", "ro", "ru", "sv", "th", "tr", "vi",
+pub const LANGS: [&str; 40] = [
+    "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja",
+    "jv", "ko", "ms", "nl", "no", "pl", "pt", "ro", "ru", "sk", "su", "sv", "sw", "ta", "th", "tl", "tr", "uk", "ur",
+    "vi", "zh",
 ];
 
 #[derive(Debug, Serialize)]
