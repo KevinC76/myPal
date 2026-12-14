@@ -105,7 +105,15 @@ impl Pal {
             None => Some(clean(&reply).trim_start_matches("<<<").trim_end_matches(">>>").trim().trim_matches('"').to_string()),
         }
         .filter(|s| !s.is_empty());
+        // A raw JSON object inside the text: take its translation.
+        let t = t.map(|s| match extract_json(&s) {
+            Some(v) if s.trim_start().starts_with('{') => v["translation"].as_str().unwrap_or(&s).trim().to_string(),
+            _ => s,
+        });
         let Some(mut t) = t else { bail!("the model returned no translation") };
+        if degenerate(&t, text) {
+            bail!("the model could not translate this into {}; try again, or use a stronger model", lang_name(target));
+        }
         if target == "id" && formality != "default" {
             t = indonesian_register(&t, formality == "formal");
         }
@@ -147,6 +155,15 @@ Example: "Saya ingin memberitahukan kepada Anda semua bahwa rapat yang tadinya d
 Reply: {"better": "Rapat hari ini diundur ke besok.", "why": "Lebih ringkas, makna sama."}
 Example: "The report is ready."
 Reply: {"better": null}"#;
+
+/// A runaway generation: far longer than the source, or one word repeated many times in a row.
+pub fn degenerate(out: &str, source: &str) -> bool {
+    if out.chars().count() > source.chars().count() * 4 + 80 {
+        return true;
+    }
+    let words: Vec<String> = out.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect();
+    words.windows(6).any(|w| w.iter().all(|x| !x.is_empty() && *x == w[0]))
+}
 
 /// Whether a model's rewrite is worth showing: different words, not longer than the original by
 /// more than a fifth, several words long, one line, and (when detectable) the same language.
@@ -232,6 +249,14 @@ pub fn indonesian_register(text: &str, formal: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::indonesian_register as r;
+
+    #[test]
+    fn runaway_translation() {
+        assert!(super::degenerate(&format!("Habari {}", "kaka ".repeat(1000)), "Good morning, how are you today?"));
+        assert!(super::degenerate("kaka kaka kaka kaka kaka kaka", "Hi"));
+        assert!(!super::degenerate("Asante sana.", "Thank you very much."));
+        assert!(!super::degenerate("Selamat pagi, apa kabar hari ini?", "Good morning, how are you today?"));
+    }
 
     #[test]
     fn rewrite_filter() {

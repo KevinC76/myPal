@@ -202,7 +202,7 @@ async fn improve(State(s): S, Json(b): Json<Imp>) -> R {
     if !mypal_core::writing::TONES.contains(&tone) {
         return bad(format!("tone must be one of {}", mypal_core::writing::TONES.join(", ")));
     }
-    ok(s.pal.read().await.improve(&b.text, tone).await)
+    ok(s.pal.read().await.improve(&b.text, tone).await.map(|r| json!({"rewrites": r})))
 }
 
 #[derive(Deserialize)]

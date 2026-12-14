@@ -84,6 +84,10 @@ try:
                  "We shipped the new release to all customers yesterday."]:
         same(f"suggest {text[:40]!r}", cli("suggest", text)[1], api("POST", "/suggest", {"text": text})[1])
 
+    print("== improve: same answer shape (wording varies by design)")
+    c, a = cli("improve", "i think we should maybe meet tomorrow if you can")[1], api("POST", "/improve", {"text": "i think we should maybe meet tomorrow if you can"})[1]
+    same("improve shape", sorted(c) if isinstance(c, dict) else type(c).__name__, sorted(a) if isinstance(a, dict) else type(a).__name__)
+
     print("== record: same mistake stored the same way")
     text = "She go to school yesterday."
     code, out = cli("check", text, "--record", "accepted", "--app", "diff-cli")

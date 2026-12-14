@@ -54,7 +54,10 @@ struct Agent {
     checked: HashSet<String>,
     marks: Vec<Mark>,
     next_id: u64,
-    drawn: Vec<(u64, i64, i64, i64, bool)>,
+    drawn: Vec<(u64, i64, i64, i64, bool, usize)>,
+    /// The one suggestion chip: the mark nearest the caret, its place in reading order and the
+    /// count. Moving the caret (arrow keys, clicks) moves the chip; Tab takes it.
+    chip: Option<(u64, usize, usize)>,
     /// The mark Tab would fix now: the one nearest the caret.
     tab_id: Option<u64>,
     /// Keyboard tap that turns Tab into "accept the nearest suggestion" (needs Accessibility).
@@ -166,6 +169,9 @@ fn make_tap() -> Option<CGEventTap<'static>> {
     tap.enable();
     Some(tap)
 }
+
+/// How far from the caret Tab still reaches a suggestion (UTF-16 units, about a line of text).
+const TAB_REACH: isize = 120;
 
 /// UTF-16 distance from the caret to a range (0 inside it).
 fn distance(caret: isize, r: &ax::CFRange) -> isize {
@@ -290,6 +296,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             next_id: 1,
             drawn: vec![],
             tab_id: None,
+            chip: None,
             tap: make_tap(),
             chips: vec![],
             logo: logo(),
@@ -362,8 +369,8 @@ impl Agent {
         self.shared.pal.try_read().map(|p| p.cfg.tab_accepts).unwrap_or(true)
     }
 
-    /// The mark nearest the caret, within a short reach (about a line of text).
-    fn nearest(&self, value: &str, caret: Option<ax::CFRange>) -> Option<u64> {
+    /// The mark nearest the caret within `reach` UTF-16 units (Tab: about a line of text).
+    fn nearest(&self, value: &str, caret: Option<ax::CFRange>, reach: isize) -> Option<u64> {
         let c = caret.filter(|c| c.length == 0)?.location;
         self.marks
             .iter()
@@ -371,7 +378,7 @@ impl Agent {
             // A whole-sentence suggestion covers the caret's sentence (distance 0 or 1), so it wins
             // there: the rewrite already carries the word fixes.
             .filter_map(|m| Self::range_of(m, value).map(|r| (m.id, distance(c, &r))))
-            .filter(|&(_, d)| d <= 120)
+            .filter(|&(_, d)| d <= reach)
             .min_by_key(|&(_, d)| d)
             .map(|(id, _)| id)
     }
@@ -390,7 +397,7 @@ impl Agent {
             return false;
         }
         let value = el.text();
-        let target = self.nearest(&value, el.selected_range());
+        let target = self.nearest(&value, el.selected_range(), TAB_REACH);
         if std::env::var("MYPAL_DEBUG").is_ok() {
             eprintln!("tab: caret {:?}, target {target:?}", el.selected_range().map(|r| (r.location, r.length)));
         }
@@ -489,7 +496,15 @@ impl Agent {
         if let Some(t) = &self.tap {
             t.enable(); // macOS disables a tap that once ran slow; switching it back on is cheap
         }
-        self.tab_id = if self.tab_accepts() { self.nearest(&value, el.selected_range()) } else { None };
+        let caret = el.selected_range();
+        self.tab_id = if self.tab_accepts() { self.nearest(&value, caret, TAB_REACH) } else { None };
+        // One chip only, on the mark nearest the caret, numbered in reading order.
+        self.chip = self.nearest(&value, caret, isize::MAX).map(|id| {
+            let mut order: Vec<(isize, u64)> =
+                self.marks.iter().filter_map(|m| Self::range_of(m, &value).map(|r| (r.location, m.id))).collect();
+            order.sort();
+            (id, order.iter().position(|&(_, i)| i == id).map_or(1, |p| p + 1), order.len())
+        });
         let idle = self.last_change.elapsed() >= Duration::from_millis(debounce);
         if idle && self.shared.inflight.load(Ordering::SeqCst) == 0 {
             let fresh: Vec<String> = text::sentences(&value)
@@ -608,11 +623,15 @@ impl Agent {
                 None => gone.push(m.id),
             }
         }
-        // Text under a mark changed: the user fixed it themselves; remember it as shown.
+        // Text under a mark changed. Only when the user typed exactly the suggested fix is it a real
+        // mistake they fixed themselves (remembered as shown); any other edit drops the mark quietly,
+        // so a false alarm the user just typed over never enters memory.
         for id in gone {
             if let Some(i) = self.marks.iter().position(|m| m.id == id) {
                 let m = self.marks.remove(i);
-                self.record(&m.span, "shown");
+                if value.contains(&mypal_core::fix_one(&m.sentence, &m.span)) {
+                    self.record(&m.span, "shown");
+                }
                 if self.card_mark == Some(id) {
                     self.hide_card();
                 }
@@ -624,21 +643,22 @@ impl Agent {
         if std::env::var("MYPAL_DEBUG").is_ok() && self.element.is_some() {
             eprintln!("leave element");
         }
-        for m in std::mem::take(&mut self.marks) {
-            if m.base.is_none() {
-                self.record(&m.span, "shown");
-            }
-        }
+        // Marks left unanswered are not remembered: ignoring an underline is not confirming a mistake.
+        self.marks.clear();
         self.element = None;
         self.hide_card();
         self.draw();
     }
 
     fn draw(&mut self) {
-        let lines: Vec<(u64, i64, i64, i64, bool)> = self
+        let chip = self.chip;
+        let lines: Vec<(u64, i64, i64, i64, bool, usize)> = self
             .marks
             .iter()
-            .filter_map(|m| m.rect.map(|r| (m.id, r.origin.x as i64, r.origin.y as i64, r.size.width as i64, self.tab_id == Some(m.id))))
+            .filter_map(|m| {
+                let place = chip.filter(|c| c.0 == m.id).map_or(0, |c| c.1);
+                m.rect.map(|r| (m.id, r.origin.x as i64, r.origin.y as i64, r.size.width as i64, self.tab_id == Some(m.id), place))
+            })
             .collect();
         // Screens plugged in, removed or rearranged: rebuild the overlays and draw again.
         let screens: Vec<NSRect> = NSScreen::screens(self.mtm).iter().map(|s| s.frame()).collect();
@@ -663,7 +683,7 @@ impl Agent {
         // Chip colours from the app palette: ivory pill, hairline, near-black word.
         let (ivory, rule, ink) = (srgb(0xF9F6EF), srgb(0xDDD6C8), srgb(0x1F1C18));
         self.chips.clear();
-        for &(id, x, y, w, is_tab) in &lines {
+        for &(id, x, y, w, is_tab, place) in &lines {
             let clarity = self.marks.iter().any(|m| m.id == id && m.span.category == "clarity");
             let color = if clarity { &blue } else { &red };
             // The overlay of the screen this mark is on.
@@ -678,7 +698,10 @@ impl Agent {
             line.setFillColor(color);
             view.addSubview(&line);
 
-            // The paw: logo + suggested word just under the underline; a click on it accepts.
+            // The paw: one chip, under the mark nearest the caret; a click on it accepts.
+            if place == 0 {
+                continue;
+            }
             let Some(m) = self.marks.iter().find(|m| m.id == id) else { continue };
             let mut word = if m.span.category == "clarity" {
                 let preview: String = m.span.correction.chars().take(36).collect();
@@ -691,6 +714,10 @@ impl Agent {
             };
             if is_tab {
                 word.push_str("   tab");
+            }
+            let total = chip.map_or(1, |c| c.2);
+            if total > 1 {
+                word.push_str(&format!("   {place}/{total}"));
             }
             let label = NSTextField::labelWithString(&ns(&word), self.mtm);
             label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));

@@ -23,7 +23,13 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   (401) and a non-loopback Host header (403).
 - F1 check: `mypal check` on an English and an Indonesian sentence with mistakes returns spans
   whose offset/length (UTF-16) point at `original` inside the text; a correct sentence returns no
-  span or very few; run `scripts/agent-e2e.sh` for the in-app part (it must end with 0 failed).
+  span or very few; run `scripts/agent-e2e.sh` for the in-app part. It covers underline, suggestion
+  chip, card, Accept, Dismiss, Improve, Tab through the API, a real Tab key and a clearer-sentence
+  suggestion accepted with Tab. It must end with 0 failed, except the steps that rely on a pattern
+  the user marked "not a mistake", which its NOTE line names: report those as PARTIAL with the note.
+- F1 sentence suggestions: `mypal suggest` on a wordy sentence of 8+ words returns a shorter
+  sentence with the same meaning and language (English and Indonesian), and on a clear sentence
+  returns null; `POST /api/suggest` agrees with the CLI.
 - F2 memory: `mypal check --record accepted` stores mistakes; `mypal mistakes` shows them with
   lang, category, sentence, outcome and a pattern id; similar mistakes share a pattern.
 - F2 offline: set chirondb_url to an unused port with `mypal config set`, record a mistake (it is
@@ -31,11 +37,14 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   restore chirondb_url to http://127.0.0.1:7401 afterwards.
 - F3 common mistakes: `mypal patterns` ranks by count with trend and own examples; filters --days,
   --lang, --category work; `mypal examples <id>` returns correct-usage sentences (source own or
-  generated); `mypal suppress <id>` hides the pattern and stops it being flagged, `--undo` restores.
+  generated); `mypal suppress <id>` hides the pattern and stops it being flagged, `--undo` restores;
+  `mypal master <id>` checks a pattern off (`patterns` shows `mastered` set), `--undo` clears it, and
+  an unknown id is refused (exit 1, API 400). Restore every pattern you change.
 - F4 improve: `mypal improve` returns 2 to 3 rewrites for each tone (neutral, formal, casual,
   concise) and alternatives for a single word; an invalid tone is rejected.
 - F5 translate: Indonesian to English and English to Indonesian; formal vs informal register
-  differs where the language has one (Indonesian Anda vs kamu); `mypal alternatives` gives other
+  differs where the language has one (Indonesian Anda vs kamu); a less common target such as `sw`
+  or `su` is accepted and `xx` is refused; `mypal alternatives` gives other
   wordings for a word of a translation.
 - F6 goals: `mypal goal add` attaches relevant patterns; `goal drill` returns drills built from
   the user's own mistakes; a right and a wrong `goal answer` are graded and the right one moves the

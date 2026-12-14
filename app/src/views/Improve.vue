@@ -23,7 +23,7 @@ async function check() {
 
 async function rewrite() {
   busy.value = 'rewrite'; error.value = ''; spans.value = null
-  try { rewrites.value = await api<string[]>('/improve', { body: { text: text.value, tone: tone.value } }) }
+  try { rewrites.value = (await api<{ rewrites: string[] }>('/improve', { body: { text: text.value, tone: tone.value } })).rewrites }
   catch (e) { error.value = (e as Error).message }
   finally { busy.value = '' }
 }

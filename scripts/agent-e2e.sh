@@ -24,7 +24,8 @@ pid=$(pgrep -x TextEdit | head -1)
 
 MYPAL_WATCH_PID=$pid MYPAL_PORT=$PORT MYPAL_HEADLESS=0 MYPAL_DEBUG=${MYPAL_DEBUG:-} target/debug/mypal-agent 2>"${AGENT_LOG:-/dev/null}" &
 agent=$!
-trap 'kill $agent 2>/dev/null' EXIT
+# Stop the agent and close the scratch document (needs Automation access to TextEdit; skipped without it).
+trap 'kill $agent 2>/dev/null; perl -e "alarm 8; exec @ARGV" osascript -e "tell application \"TextEdit\" to close (every document whose path is \"$doc\") saving no" >/dev/null 2>&1' EXIT
 TOKEN_FILE="${MYPAL_HOME:-$HOME/Library/Application Support/mypal}/api-token"
 for _ in $(seq 1 20); do [ -s "$TOKEN_FILE" ] && curl -s "$A/" >/dev/null && break; sleep 0.5; done
 T=$(cat "$TOKEN_FILE")
@@ -101,8 +102,8 @@ for _ in $(seq 1 40); do
   [ "$n" -ge 2 ] && break; sleep 0.5
 done
 if [ "$n" -ge 2 ]; then
-  chips=$(get /api/agent | field "sum(1 for m in d['marks'] if m['sentence']=='$S' and m.get('chip'))")
-  [ "$chips" -ge 2 ] && ok "each underline has a suggestion chip" || bad "each underline has a suggestion chip" "$chips chips"
+  chips=$(get /api/agent | field "sum(1 for m in d['marks'] if m.get('chip'))")
+  [ "$chips" = "1" ] && ok "one suggestion chip, on the mark nearest the caret" || bad "one suggestion chip, on the mark nearest the caret" "$chips chips"
   for _ in 1 2; do
     i=$(get /api/agent | field "next((i for i,m in enumerate(d['marks']) if m['original'] in ('go','school')), '')")
     [ -n "$i" ] || break

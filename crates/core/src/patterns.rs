@@ -1,5 +1,5 @@
 //! F3 common mistakes: ranked patterns, trends, own examples, correct-usage examples.
-use crate::{chiron::RowExt, llm::extract_json, memory::SENTENCES, now, Pal};
+use crate::{chiron::RowExt, llm::list, memory::SENTENCES, now, Pal};
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::json;
@@ -127,11 +127,9 @@ impl Pal {
                     0.7,
                 )
                 .await?;
-            if let Some(v) = extract_json(&reply) {
-                let sentences = v["examples"].as_array().into_iter().flatten().filter_map(|t| t.as_str());
-                for t in sentences.filter(|t| t.split_whitespace().count() >= 3).take(3) {
-                    out.push(Example { text: t.trim().into(), source: "generated".into() });
-                }
+            // JSON when the model follows the format, else one sentence per line.
+            for t in list(&reply, "examples").into_iter().filter(|t| t.split_whitespace().count() >= 3).take(3) {
+                out.push(Example { text: t, source: "generated".into() });
             }
         }
         Ok(out)
