@@ -80,13 +80,9 @@ impl Pal {
     pub async fn examples(&self, pattern_id: &str) -> Result<Vec<Example>> {
         let rows = self.db.query("SELECT * FROM patterns WHERE id = $1", vec![pattern_id.into()]).await?;
         let Some(p) = rows.first() else { bail!("no pattern {pattern_id}") };
-        let corrections: Vec<String> = self
-            .db
-            .query("SELECT correction FROM mistakes WHERE pattern_id = $1", vec![pattern_id.into()])
-            .await?
-            .iter()
-            .map(|r| r.s("correction"))
-            .collect();
+        let pairs = self.db.query("SELECT original, correction FROM mistakes WHERE pattern_id = $1", vec![pattern_id.into()]).await?;
+        let corrections: Vec<String> = pairs.iter().map(|r| r.s("correction")).collect();
+        let originals: Vec<String> = pairs.iter().map(|r| r.s("original")).collect();
         let query = format!("{} {}", corrections.join(" "), p.s("description"));
         let v = self.llm.embed(&query).await?;
         let hits = self.db.text_search(SENTENCES, &query, &v, 5, json!({"lang": p.s("lang")})).await?;
@@ -95,6 +91,8 @@ impl Pal {
             .filter_map(|h| h.payload["text"].as_str())
             // Correct usage = the sentence actually contains one of this pattern's corrections.
             .filter(|t| corrections.iter().any(|c| contains_word(t, c)))
+            // ...and no longer contains the mistake itself (only that span was fixed when it was stored).
+            .filter(|t| !originals.iter().any(|o| !corrections.iter().any(|c| c.contains(o.as_str())) && contains_word(t, o)))
             .map(|t| Example { text: t.into(), source: "own".into() })
             .collect();
         let mut seen = std::collections::HashSet::new();

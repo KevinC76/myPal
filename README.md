@@ -92,8 +92,11 @@ once as tokens in `app/src/styles/tokens.css`:
 
 ## Status
 
-Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian; results
-are in [tests/results](tests/results). Not done yet: a signed release (`.dmg`, LaunchAgent
+Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
+Unit tests, the stack smoke test (21/21) and the agent end-to-end test (10/10) pass; the
+acceptance test by Claude Code passes 26 of 31 criteria with 5 partial and none failing, the
+partial ones being model quality (translation, pattern grouping). Reports are in
+[tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
 install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
 repository), testing on a test host, and the license files for publishing.
 
