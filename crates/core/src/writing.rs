@@ -1,5 +1,5 @@
 //! F4 improve and F5 translate.
-use crate::{check::detect_lang, llm::{clean, extract_json, list}, Pal};
+use crate::{check::{detect_among, detect_lang}, goals::normalize, llm::{clean, extract_json, list}, text, Pal, Span};
 use anyhow::{bail, Result};
 use serde::Serialize;
 
@@ -139,6 +139,60 @@ impl Pal {
     }
 }
 
+const BETTER: &str = r#"You edit writing so it reads clearly and directly. Given one sentence, decide whether a clearly more effective version exists: shorter, clearer or more direct, with the same meaning, the same facts and the same language. Do not change correct wording just to change it. Never translate.
+Reply with JSON only: {"better": "<the improved sentence>", "why": "<one short reason>"}, or {"better": null} when the sentence is already clear.
+Example: "I am writing this email in order to let you know that the meeting has been moved to a later time."
+Reply: {"better": "The meeting has been moved to a later time.", "why": "Says the point at once."}
+Example: "Saya ingin memberitahukan kepada Anda semua bahwa rapat yang tadinya dijadwalkan hari ini diundur ke besok."
+Reply: {"better": "Rapat hari ini diundur ke besok.", "why": "Lebih ringkas, makna sama."}
+Example: "The report is ready."
+Reply: {"better": null}"#;
+
+/// Whether a model's rewrite is worth showing: different words, not longer than the original by
+/// more than a fifth, several words long, one line, and (when detectable) the same language.
+pub fn worth_it(original: &str, better: &str, langs: &[String]) -> bool {
+    let (o, b) = (original.trim(), better.trim());
+    if b.is_empty() || b.contains('\n') || normalize(o) == normalize(b) || b.split_whitespace().count() < 3 {
+        return false;
+    }
+    if b.chars().count() * 5 > o.chars().count() * 6 {
+        return false;
+    }
+    match (detect_among(o, langs), detect_among(b, langs)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+impl Pal {
+    /// A clearer, more effective version of one sentence (category "clarity"), or None when the
+    /// sentence is fine or too short to bother. Spans cover the whole sentence.
+    pub async fn better_sentence(&self, sentence: &str) -> Result<Option<Span>> {
+        let s = sentence.trim();
+        if s.split_whitespace().count() < 8 {
+            return Ok(None);
+        }
+        let reply = self.llm.chat(BETTER, s, 0.0).await?;
+        let v = extract_json(&reply).unwrap_or_default();
+        let better = v["better"].as_str().unwrap_or("").trim();
+        if !worth_it(s, better, &self.cfg.languages) {
+            return Ok(None);
+        }
+        let language = detect_among(s, &self.cfg.languages).unwrap_or_else(|| detect_lang(s));
+        Ok(Some(Span {
+            offset: 0,
+            length: text::utf16_len(s),
+            original: s.into(),
+            correction: better.into(),
+            category: "clarity".into(),
+            explanation: v["why"].as_str().unwrap_or("").trim().into(),
+            language,
+            sentence: s.into(),
+            at: 0,
+        }))
+    }
+}
+
 /// ponytail: small models ignore the register instruction, so Indonesian (where it is a pronoun
 /// switch) is enforced by rule: formal uses "Anda", informal "kamu". Other languages rely on the
 /// prompt; add a rule here when a language needs it (German Sie/du also changes verbs).
@@ -178,6 +232,18 @@ pub fn indonesian_register(text: &str, formal: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::indonesian_register as r;
+
+    #[test]
+    fn rewrite_filter() {
+        let langs = ["en".to_string(), "id".to_string()];
+        let o = "I am writing this email in order to let you know that the meeting has moved.";
+        assert!(super::worth_it(o, "The meeting has moved to a later time.", &langs));
+        assert!(!super::worth_it(o, o, &langs));
+        assert!(!super::worth_it(o, "  i am writing this email in order to let you know that the meeting has moved ", &langs));
+        assert!(!super::worth_it(o, "", &langs));
+        assert!(!super::worth_it("The cat sat.", "The small grey cat sat down quietly on the soft mat.", &langs));
+        assert!(!super::worth_it(o, "Saya menulis email ini untuk memberi tahu bahwa rapat sudah dipindahkan.", &langs));
+    }
 
     #[test]
     fn indonesian_register_rule() {

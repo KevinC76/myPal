@@ -17,6 +17,8 @@ use std::ptr::NonNull;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+use core_graphics::event::{CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField};
 use tokio::runtime::Handle;
 
 /// One underlined mistake.
@@ -52,7 +54,11 @@ struct Agent {
     checked: HashSet<String>,
     marks: Vec<Mark>,
     next_id: u64,
-    drawn: Vec<(u64, i64, i64, i64)>,
+    drawn: Vec<(u64, i64, i64, i64, bool)>,
+    /// The mark Tab would fix now: the one nearest the caret.
+    tab_id: Option<u64>,
+    /// Keyboard tap that turns Tab into "accept the nearest suggestion" (needs Accessibility).
+    tap: Option<CGEventTap<'static>>,
     /// Suggestion chips (the myPal paw plus the suggested word) under each underline, screen coords.
     chips: Vec<(u64, NSRect)>,
     logo: Option<Retained<NSImage>>,
@@ -137,6 +143,35 @@ fn ns(s: &str) -> Retained<NSString> {
 }
 
 /// Height of the primary screen: AX uses a top-left origin on it, Cocoa a bottom-left one.
+/// A session keyboard tap that sees only key-downs and acts on Tab alone: when a suggestion is
+/// near the caret it is accepted and the Tab is swallowed; every other key passes untouched.
+fn make_tap() -> Option<CGEventTap<'static>> {
+    let tap = CGEventTap::new(
+        CGEventTapLocation::Session,
+        CGEventTapPlacement::HeadInsertEventTap,
+        CGEventTapOptions::Default,
+        vec![CGEventType::KeyDown],
+        |_proxy, _kind, ev| {
+            const TAB: i64 = 48;
+            let mods = CGEventFlags::CGEventFlagShift | CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagAlternate | CGEventFlags::CGEventFlagControl;
+            if ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) != TAB || ev.get_flags().intersects(mods) {
+                return CallbackResult::Keep;
+            }
+            if with(|a| a.tab_fix()).unwrap_or(false) { CallbackResult::Drop } else { CallbackResult::Keep }
+        },
+    )
+    .ok()?;
+    let source = tap.mach_port().create_runloop_source(0).ok()?;
+    CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
+    tap.enable();
+    Some(tap)
+}
+
+/// UTF-16 distance from the caret to a range (0 inside it).
+fn distance(caret: isize, r: &ax::CFRange) -> isize {
+    if caret < r.location { r.location - caret } else if caret > r.location + r.length { caret - r.location - r.length } else { 0 }
+}
+
 /// The myPal logo, drawn in each suggestion chip.
 fn logo() -> Option<Retained<NSImage>> {
     let data = NSData::with_bytes(include_bytes!("../../../app/public/favicon.png"));
@@ -254,6 +289,8 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             marks: vec![],
             next_id: 1,
             drawn: vec![],
+            tab_id: None,
+            tap: make_tap(),
             chips: vec![],
             logo: logo(),
             card_mark: None,
@@ -310,7 +347,7 @@ fn contains(r: NSRect, x: f64, y: f64) -> bool {
 
 fn utf16_slice(s: &str, start: usize, len: usize) -> Option<String> {
     let u: Vec<u16> = s.encode_utf16().collect();
-    u.get(start..start + len).map(String::from_utf16_lossy)
+    u.get(start..start.checked_add(len)?).map(String::from_utf16_lossy)
 }
 
 impl Agent {
@@ -319,6 +356,48 @@ impl Agent {
             Ok(p) => (p.cfg.paused, p.cfg.denylist.clone(), p.cfg.debounce_ms),
             Err(_) => (false, vec![], 800),
         }
+    }
+
+    fn tab_accepts(&self) -> bool {
+        self.shared.pal.try_read().map(|p| p.cfg.tab_accepts).unwrap_or(true)
+    }
+
+    /// The mark nearest the caret, within a short reach (about a line of text).
+    fn nearest(&self, value: &str, caret: Option<ax::CFRange>) -> Option<u64> {
+        let c = caret.filter(|c| c.length == 0)?.location;
+        self.marks
+            .iter()
+            .filter(|m| m.base.is_none())
+            // A whole-sentence suggestion covers the caret's sentence (distance 0 or 1), so it wins
+            // there: the rewrite already carries the word fixes.
+            .filter_map(|m| Self::range_of(m, value).map(|r| (m.id, distance(c, &r))))
+            .filter(|&(_, d)| d <= 120)
+            .min_by_key(|&(_, d)| d)
+            .map(|(id, _)| id)
+    }
+
+    /// Tab: accept the suggestion nearest the caret in the field being watched. False lets the Tab through.
+    fn tab_fix(&mut self) -> bool {
+        if !self.tab_accepts() {
+            return false;
+        }
+        let Some(el) = self.element.clone() else { return false };
+        // The Tab must be for the watched field, not for an app the user has just switched to.
+        if ax::Element::focused().as_ref() != Some(&el) {
+            if std::env::var("MYPAL_DEBUG").is_ok() {
+                eprintln!("tab: focus is not the watched field");
+            }
+            return false;
+        }
+        let value = el.text();
+        let target = self.nearest(&value, el.selected_range());
+        if std::env::var("MYPAL_DEBUG").is_ok() {
+            eprintln!("tab: caret {:?}, target {target:?}", el.selected_range().map(|r| (r.location, r.length)));
+        }
+        let Some(id) = target else { return false };
+        self.card_mark = Some(id);
+        self.accept();
+        true
     }
 
     fn tick(&mut self) {
@@ -346,6 +425,9 @@ impl Agent {
                     }
                 }
                 "accept" => self.accept(),
+                "tab" => {
+                    self.tab_fix();
+                }
                 "dismiss" => self.dismiss(),
                 "improve" => self.improve(),
                 "pick" => self.pick(i as isize),
@@ -401,6 +483,13 @@ impl Agent {
             self.last_change = Instant::now();
         }
         self.locate_marks(&el, &value);
+        if self.tap.is_none() {
+            self.tap = make_tap(); // granted Accessibility after start
+        }
+        if let Some(t) = &self.tap {
+            t.enable(); // macOS disables a tap that once ran slow; switching it back on is cheap
+        }
+        self.tab_id = if self.tab_accepts() { self.nearest(&value, el.selected_range()) } else { None };
         let idle = self.last_change.elapsed() >= Duration::from_millis(debounce);
         if idle && self.shared.inflight.load(Ordering::SeqCst) == 0 {
             let fresh: Vec<String> = text::sentences(&value)
@@ -423,6 +512,7 @@ impl Agent {
             .iter()
             .map(|m| serde_json::json!({
                 "original": m.span.original, "correction": m.span.correction, "category": m.span.category,
+                "tab": self.tab_id == Some(m.id),
                 "sentence": m.sentence,
                 "rect": m.rect.map(|r| [r.origin.x, r.origin.y, r.size.width, r.size.height]),
                 "chip": self.chips.iter().find(|(id, _)| *id == m.id).map(|(_, r)| [r.origin.x, r.origin.y, r.size.width, r.size.height]),
@@ -444,13 +534,24 @@ impl Agent {
             if std::env::var("MYPAL_DEBUG").is_ok() {
                 eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|v| v.iter().map(|s| &s.original).collect::<Vec<_>>()));
             }
-            let spans = res.unwrap_or_default();
+            let mut spans = res.unwrap_or_default();
+            let suggest = shared.pal.read().await.cfg.suggest_sentences;
+            // Also when the check found mistakes: small models flag correct words, so a sentence
+            // rarely comes back clean. A fix inside it later drops this suggestion (its text changed).
+            if base.is_none() && suggest {
+                if let Ok(Some(better)) = shared.pal.read().await.better_sentence(&sentence).await {
+                    spans.push(better);
+                }
+            }
             shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans, base });
             shared.inflight.fetch_sub(1, Ordering::SeqCst);
         });
     }
 
     fn record(&self, span: &Span, outcome: &str) {
+        if span.category == "clarity" {
+            return; // a clearer sentence is a suggestion, not a mistake to remember
+        }
         let shared = self.shared.clone();
         let (span, app, outcome) = (span.clone(), self.bundle.clone(), outcome.to_string());
         self.rt.spawn(async move {
@@ -483,8 +584,8 @@ impl Agent {
     /// Absolute UTF-16 range of a mark in `value`, or None when its text changed (F1-AC4).
     fn range_of(m: &Mark, value: &str) -> Option<ax::CFRange> {
         let start = match m.base {
-            Some(b) => b + m.span.offset,
-            None => text::utf16_at(value, value.find(&m.sentence)?) + m.span.offset,
+            Some(b) => b.checked_add(m.span.offset)?,
+            None => text::utf16_at(value, value.find(&m.sentence)?).checked_add(m.span.offset)?,
         };
         (utf16_slice(value, start, m.span.length)? == m.span.original)
             .then_some(ax::CFRange { location: start as isize, length: m.span.length as isize })
@@ -534,10 +635,10 @@ impl Agent {
     }
 
     fn draw(&mut self) {
-        let lines: Vec<(u64, i64, i64, i64)> = self
+        let lines: Vec<(u64, i64, i64, i64, bool)> = self
             .marks
             .iter()
-            .filter_map(|m| m.rect.map(|r| (m.id, r.origin.x as i64, r.origin.y as i64, r.size.width as i64)))
+            .filter_map(|m| m.rect.map(|r| (m.id, r.origin.x as i64, r.origin.y as i64, r.size.width as i64, self.tab_id == Some(m.id))))
             .collect();
         // Screens plugged in, removed or rearranged: rebuild the overlays and draw again.
         let screens: Vec<NSRect> = NSScreen::screens(self.mtm).iter().map(|s| s.frame()).collect();
@@ -557,11 +658,14 @@ impl Agent {
                 v.setSubviews(&NSArray::new());
             }
         }
-        let color = NSColor::systemRedColor().colorWithAlphaComponent(0.85);
+        let red = NSColor::systemRedColor().colorWithAlphaComponent(0.85);
+        let blue = NSColor::systemBlueColor().colorWithAlphaComponent(0.85);
         // Chip colours from the app palette: ivory pill, hairline, near-black word.
         let (ivory, rule, ink) = (srgb(0xF9F6EF), srgb(0xDDD6C8), srgb(0x1F1C18));
         self.chips.clear();
-        for &(id, x, y, w) in &lines {
+        for &(id, x, y, w, is_tab) in &lines {
+            let clarity = self.marks.iter().any(|m| m.id == id && m.span.category == "clarity");
+            let color = if clarity { &blue } else { &red };
             // The overlay of the screen this mark is on.
             let Some(ov) = self.overlays.iter().find(|o| contains(o.frame(), x as f64, y as f64)).or(self.overlays.first()) else { continue };
             let win = ov.frame().origin;
@@ -571,12 +675,23 @@ impl Agent {
             line.setBoxType(NSBoxType::Custom);
             line.setTitlePosition(NSTitlePosition::NoTitle);
             line.setBorderWidth(0.0);
-            line.setFillColor(&color);
+            line.setFillColor(color);
             view.addSubview(&line);
 
             // The paw: logo + suggested word just under the underline; a click on it accepts.
             let Some(m) = self.marks.iter().find(|m| m.id == id) else { continue };
-            let word = if m.span.correction.is_empty() { "delete".to_string() } else { m.span.correction.clone() };
+            let mut word = if m.span.category == "clarity" {
+                let preview: String = m.span.correction.chars().take(36).collect();
+                let more = if m.span.correction.chars().count() > 36 { "…" } else { "" };
+                format!("Clearer: {preview}{more}")
+            } else if m.span.correction.is_empty() {
+                "delete".to_string()
+            } else {
+                m.span.correction.clone()
+            };
+            if is_tab {
+                word.push_str("   tab");
+            }
             let label = NSTextField::labelWithString(&ns(&word), self.mtm);
             label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
             label.setTextColor(Some(&ink));
@@ -653,13 +768,21 @@ impl Agent {
         };
         let mut rows: Vec<Retained<NSView>> = vec![];
         let mut buttons: Vec<Retained<NSView>> = vec![];
-        if self.rewrites.is_empty() {
+        if self.rewrites.is_empty() && m.span.category == "clarity" {
+            rows.push(label("A clearer sentence", true));
+            rows.push(label(&m.span.correction, false));
+            if !m.span.explanation.is_empty() {
+                rows.push(label(&m.span.explanation, false));
+            }
+            buttons.push(button("Use it  (tab)", sel!(accept:), 0));
+            buttons.push(button("Keep mine", sel!(dismiss:), 0));
+        } else if self.rewrites.is_empty() {
             rows.push(label(&format!("{}  →  {}", m.span.original, m.span.correction), true));
             if !m.span.explanation.is_empty() {
                 rows.push(label(&m.span.explanation, false));
             }
             rows.push(label(&format!("{} · {}", m.span.category.replace('_', " "), m.span.language), false));
-            buttons.push(button("Accept", sel!(accept:), 0));
+            buttons.push(button("Accept  (tab)", sel!(accept:), 0));
             buttons.push(button("Dismiss", sel!(dismiss:), 0));
             if m.base.is_none() {
                 buttons.push(button("Improve…", sel!(improve:), 0));
@@ -721,12 +844,16 @@ impl Agent {
                     // Siblings in the same sentence now live in the corrected sentence.
                     let new_sentence = mypal_core::fix_one(&m.sentence, &m.span);
                     let delta = text::utf16_len(&m.span.correction) as isize - m.span.length as isize;
+                    let (a, b) = (m.span.offset, m.span.offset + m.span.length);
+                    // Marks inside the replaced range are gone with it (a whole-sentence rewrite
+                    // covers the word fixes of that sentence); later ones move by the length change.
+                    self.marks.retain(|o| !(o.sentence == m.sentence && o.base == m.base && o.span.offset < b && a < o.span.offset + o.span.length));
                     for o in self.marks.iter_mut().filter(|o| o.sentence == m.sentence && o.base == m.base) {
                         o.sentence = new_sentence.clone();
                         o.span.sentence = new_sentence.clone();
-                        if o.span.offset > m.span.offset {
-                            o.span.offset = (o.span.offset as isize + delta) as usize;
-                            o.span.at = (o.span.at as isize + delta) as usize;
+                        if o.span.offset >= b {
+                            o.span.offset = o.span.offset.saturating_add_signed(delta);
+                            o.span.at = o.span.at.saturating_add_signed(delta);
                         }
                     }
                     self.checked.insert(new_sentence);

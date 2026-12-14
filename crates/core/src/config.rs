@@ -24,6 +24,10 @@ pub struct Config {
     pub denylist: Vec<String>,
     pub debounce_ms: u64,
     pub paused: bool,
+    /// Tab accepts the suggestion nearest the caret (the agent swallows that Tab).
+    pub tab_accepts: bool,
+    /// After a sentence passes the check, suggest a clearer, more effective version of it.
+    pub suggest_sentences: bool,
     /// Rule similarity from which the model is asked whether a mistake joins a pattern (0.82+ joins directly).
     pub pattern_threshold: f32,
 }
@@ -56,6 +60,8 @@ impl Default for Config {
             .collect(),
             debounce_ms: 800,
             paused: false,
+            tab_accepts: true,
+            suggest_sentences: true,
             pattern_threshold: 0.70,
         }
     }

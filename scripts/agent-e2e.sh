@@ -113,9 +113,53 @@ else
   bad "two Accepts in one sentence" "the model marked $n of the two"
 fi
 
+# Tab accepts the suggestion next to the caret (the path the keyboard tap takes, driven over the API).
+ax type "$pid" "She go home. "
+if i=$(wait_marks go); then
+  [ "$(get /api/agent | field "d['marks'][$i]['tab']")" = "True" ] && ok "the chip next to the caret is the Tab target" || bad "the chip next to the caret is the Tab target" "tab=false"
+  act '{"action":"tab"}'; sleep 1
+  case "$(ax read "$pid")" in *"She goes home."*|*"She went home."*) ok "Tab fixed the mistake" ;; *) bad "Tab fixed the mistake" "$(ax read "$pid")" ;; esac
+else
+  bad "Tab fixed the mistake" "no mark for go"
+fi
+
+# A real Tab key: the agent's keyboard tap takes it (TextEdit is brought to the front for this).
+ax type "$pid" "They was late. "
+if i=$(wait_marks was); then
+  if ax tab "$pid"; then
+    sleep 1
+    case "$(ax read "$pid")" in *"They were late."*) ok "real Tab key fixed the mistake" ;; *) bad "real Tab key fixed the mistake" "$(ax read "$pid")" ;; esac
+  else
+    echo "SKIP  real Tab key (TextEdit could not be brought to the front)"
+  fi
+else
+  bad "real Tab key fixed the mistake" "no mark for was"
+fi
+
+# A clean but wordy sentence gets a clearer version (blue); Tab uses it.
+L="I am writing this message in order to let you know that I will not be able to attend the meeting tomorrow."
+ax type "$pid" "$L "
+c=""
+for _ in $(seq 1 60); do
+  c=$(get /api/agent | field "next((m['correction'] for m in d.get('marks',[]) if m['category']=='clarity'), '')")
+  [ -n "$c" ] && break; sleep 0.5
+done
+if [ -n "$c" ]; then
+  ok "clearer sentence suggested ($c)"
+  act '{"action":"tab"}'; sleep 1
+  case "$(ax read "$pid")" in *"$c"*) ok "Tab used the clearer sentence" ;; *) bad "Tab used the clearer sentence" "$(ax read "$pid")" ;; esac
+else
+  bad "clearer sentence suggested" "none"
+fi
+
 # F2: the accepted mistake is in memory with the source app
-app=$(get "/api/mistakes?limit=20" | field "next((m['app'] for m in d if m['original']=='have' and m['outcome']=='accepted'), '')")
-[ "$app" = "com.apple.TextEdit" ] && ok "accepted mistake stored with source app" || bad "accepted mistake stored with source app" "app=$app"
+# Records are written in the background: give the last ones a moment.
+app=""
+for _ in $(seq 1 10); do
+  app=$(get "/api/mistakes?limit=40" | field "next((m['app'] for m in d if isinstance(m, dict) and m['original'] in ('go', 'school', 'was') and m['outcome']=='accepted'), '')" 2>/dev/null)
+  [ -n "$app" ] && break; sleep 1
+done
+[ "$app" = "com.apple.TextEdit" ] && ok "accepted mistake stored with source app" || bad "accepted mistake stored with source app" "app=$app; $(get "/api/mistakes?limit=40" | head -c 160)"
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

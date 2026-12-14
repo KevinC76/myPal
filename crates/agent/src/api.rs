@@ -40,6 +40,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/init", post(init))
         .route("/check", post(check))
         .route("/record", post(record))
+        .route("/suggest", post(suggest))
         .route("/mistakes", get(mistakes))
         .route("/patterns", get(patterns))
         .route("/patterns/{id}/examples", get(examples))
@@ -111,7 +112,7 @@ struct Act {
 
 /// Drive the correction card without a mouse: open <mark index>, accept, dismiss, improve, pick <rewrite index>.
 async fn agent_act(State(s): S, Json(b): Json<Act>) -> R {
-    if !["open", "accept", "dismiss", "improve", "pick", "close"].contains(&b.action.as_str()) {
+    if !["open", "accept", "dismiss", "improve", "pick", "close", "tab"].contains(&b.action.as_str()) {
         return bad(format!("unknown action {}", b.action));
     }
     s.ui.lock().unwrap().actions.push((b.action.clone(), b.index));
@@ -129,6 +130,10 @@ struct Text {
 
 async fn check(State(s): S, Json(b): Json<Text>) -> R {
     ok(s.pal.read().await.check(&b.text).await)
+}
+
+async fn suggest(State(s): S, Json(b): Json<Text>) -> R {
+    ok(s.pal.read().await.better_sentence(&b.text).await.map(|s| json!({"suggestion": s})))
 }
 
 #[derive(Deserialize)]

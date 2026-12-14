@@ -156,6 +156,14 @@ async function deleteAll() {
             <span>{{ label(c) }}</span>
           </label>
         </fieldset>
+        <label class="check">
+          <input type="checkbox" name="suggest_sentences" :checked="cfg.suggest_sentences" @change="save({ suggest_sentences: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
+          <span>Suggest a clearer version of sentences that have no mistakes</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="tab_accepts" :checked="cfg.tab_accepts" @change="save({ tab_accepts: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
+          <span>Tab accepts the suggestion next to the cursor</span>
+        </label>
         <form class="form__row" @submit.prevent="save({ languages: languages, debounce_ms: String(cfg.debounce_ms) }, 'Saved')">
           <label class="field grow"><span>Languages you write in</span><input v-model="languages" name="languages" autocomplete="off" placeholder="en, id" /></label>
           <label class="field"><span>Pause before checking (ms)</span><input v-model.number="cfg.debounce_ms" name="debounce" type="number" min="200" max="5000" step="100" inputmode="numeric" /></label>

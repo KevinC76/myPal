@@ -79,6 +79,11 @@ try:
                  "The results was good and we was happy.", "This sentence is correct."]:
         same(f"check {text!r}", cli("check", text)[1]["spans"], api("POST", "/check", {"text": text})[1])
 
+    print("== sentence suggestion at temperature 0: same rewrite")
+    for text in ["I am writing this message in order to let you know that I will not be able to attend the meeting tomorrow.",
+                 "We shipped the new release to all customers yesterday."]:
+        same(f"suggest {text[:40]!r}", cli("suggest", text)[1], api("POST", "/suggest", {"text": text})[1])
+
     print("== record: same mistake stored the same way")
     text = "She go to school yesterday."
     code, out = cli("check", text, "--record", "accepted", "--app", "diff-cli")
