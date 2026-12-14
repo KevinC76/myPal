@@ -1,0 +1,230 @@
+//! F1 check: find mistakes in the text the user just wrote.
+use crate::{chiron::RowExt, config::CATEGORIES, llm::extract_json, text, Pal};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// One mistake found in the checked text. `offset`/`length` are UTF-16 units into that text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Span {
+    pub offset: usize,
+    pub length: usize,
+    pub original: String,
+    pub correction: String,
+    pub category: String,
+    pub explanation: String,
+    pub language: String,
+    /// The sentence containing the mistake (what gets stored, never the whole document).
+    pub sentence: String,
+    /// That sentence with every mistake found in it fixed.
+    #[serde(default)]
+    pub corrected: String,
+}
+
+const SYSTEM: &str = r#"You are a careful proofreader for any language. List every real mistake: spelling, grammar (tense, agreement, articles, plurals), word_choice, punctuation, style. Each mistake is the SHORTEST exact substring of the text that is wrong, plus its replacement. Never return a whole sentence. Never flag correct text.
+Reply with JSON only.
+Example text: "He have two cat and he dont like they."
+Example reply: {"language":"en","mistakes":[{"original":"have","correction":"has","category":"grammar","explanation":"Third person singular takes 'has'."},{"original":"cat","correction":"cats","category":"grammar","explanation":"Plural after 'two'."},{"original":"dont","correction":"doesn't","category":"spelling","explanation":"Contraction needs an apostrophe; third person uses 'doesn't'."},{"original":"they","correction":"them","category":"grammar","explanation":"Object pronoun after a verb."}]}
+If there are no mistakes reply {"language":"<code>","mistakes":[]}."#;
+
+/// Longest span the agent will underline, in words: longer "mistakes" are rewrites (anti-goal).
+const MAX_WORDS: usize = 6;
+
+/// Shrink (original, correction) to the words that actually differ, keeping one neighbour word
+/// for pure insertions/deletions. Returns (byte offset inside original, original part, correction part).
+pub fn narrow<'a>(original: &'a str, correction: &str) -> (usize, &'a str, String) {
+    let ow: Vec<(usize, &str)> = original.split_whitespace().map(|w| (w.as_ptr() as usize - original.as_ptr() as usize, w)).collect();
+    let cw: Vec<&str> = correction.split_whitespace().collect();
+    let mut p = 0;
+    while p < ow.len() && p < cw.len() && ow[p].1 == cw[p] {
+        p += 1;
+    }
+    let mut q = 0;
+    while q < ow.len() - p && q < cw.len() - p && ow[ow.len() - 1 - q].1 == cw[cw.len() - 1 - q] {
+        q += 1;
+    }
+    let (mut a, mut b) = (p, ow.len() - q); // original words [a, b)
+    let (mut ca, mut cb) = (p, cw.len() - q);
+    if a == b || ca == cb {
+        // Pure insertion or deletion: include a neighbour word on both sides of the edit.
+        if a > 0 && ca > 0 { a -= 1; ca -= 1; } else if b < ow.len() && cb < cw.len() { b += 1; cb += 1; } else { return (0, original, correction.into()); }
+    }
+    let start = ow[a].0;
+    let end = ow[b - 1].0 + ow[b - 1].1.len();
+    (start, &original[start..end], cw[ca..cb].join(" "))
+}
+
+
+/// ISO 639-1 code from whatlang's detection.
+pub fn detect_lang(s: &str) -> String {
+    let code = whatlang::detect_lang(s).map(|l| l.code()).unwrap_or("eng");
+    match code {
+        "eng" => "en", "ind" => "id", "msa" | "zsm" => "ms", "spa" => "es", "fra" => "fr", "deu" => "de",
+        "por" => "pt", "ita" => "it", "nld" => "nl", "jpn" => "ja", "kor" => "ko", "cmn" => "zh",
+        "rus" => "ru", "ara" => "ar", "hin" => "hi", "tha" => "th", "vie" => "vi", "tur" => "tr",
+        other => other,
+    }
+    .to_string()
+}
+
+impl Pal {
+    /// Check `input` and return validated spans. Malformed model output yields no spans (F1-AC3).
+    pub async fn check(&self, input: &str) -> Result<Vec<Span>> {
+        if input.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let hint = detect_lang(input);
+        let user = format!("Language hint: {hint}. User writes in: {}.\nText:\n{input}", self.cfg.languages.join(", "));
+        let reply = self.llm.chat(SYSTEM, &user, 0.0).await?;
+        let ignored = self.ignored_originals().await.unwrap_or_default();
+        Ok(parse_spans(input, &reply, &hint, &self.cfg.categories, &ignored))
+    }
+
+    /// Originals the user said are not mistakes: dismissed spans and suppressed patterns (F1-AC6, F3-AC4).
+    async fn ignored_originals(&self) -> Result<HashSet<String>> {
+        let suppressed: HashSet<String> = self
+            .db
+            .query("SELECT id FROM patterns WHERE suppressed = 1", vec![])
+            .await?
+            .iter()
+            .map(|r| r.s("id"))
+            .collect();
+        // ponytail: scans all mistakes per check; fine for one user's history, index by original if it grows.
+        Ok(self
+            .db
+            .query("SELECT original, outcome, pattern_id FROM mistakes", vec![])
+            .await?
+            .iter()
+            .filter(|r| r.s("outcome") == "dismissed" || suppressed.contains(&r.s("pattern_id")))
+            .map(|r| r.s("original").to_lowercase())
+            .collect())
+    }
+}
+
+/// Validate the model's reply against the real text. Pure, so it is unit-tested.
+pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ignored: &HashSet<String>) -> Vec<Span> {
+    let Some(v) = extract_json(reply) else { return vec![] };
+    let lang = v["language"].as_str().filter(|l| l.len() == 2).unwrap_or(hint).to_lowercase();
+    let sentences = text::sentences(input);
+    let mut used: Vec<(usize, usize)> = vec![];
+    let mut edits: Vec<(usize, usize, String, usize)> = vec![];
+    let mut out = vec![];
+    for m in v["mistakes"].as_array().into_iter().flatten() {
+        let original = m["original"].as_str().unwrap_or("").trim();
+        let correction = m["correction"].as_str().unwrap_or("").trim();
+        let mut category = m["category"].as_str().unwrap_or("").to_lowercase().replace(' ', "_");
+        if !CATEGORIES.contains(&category.as_str()) {
+            category = "grammar".into();
+        }
+        if original.is_empty() || original == correction || !enabled.contains(&category) {
+            continue;
+        }
+        if ignored.contains(&original.to_lowercase()) {
+            continue;
+        }
+        // Locate the first occurrence not already claimed by an earlier span.
+        let mut from = 0;
+        let found = loop {
+            match input[from..].find(original) {
+                Some(i) => {
+                    let (a, b) = (from + i, from + i + original.len());
+                    if used.iter().any(|&(x, y)| a < y && x < b) {
+                        from = b;
+                        continue;
+                    }
+                    break Some((a, b));
+                }
+                None => break None,
+            }
+        };
+        let Some((a0, _)) = found else { continue };
+        let (off, original, correction) = narrow(original, correction);
+        if original.split_whitespace().count() > MAX_WORDS || original == correction {
+            continue;
+        }
+        let (a, b) = (a0 + off, a0 + off + original.len());
+        used.push((a, b));
+        let (s0, sentence) = sentences.iter().rev().find(|(s, _)| *s <= a).copied().unwrap_or((0, input));
+        edits.push((a, b, correction.clone(), s0));
+        let sentence = sentence.to_string();
+        out.push(Span {
+            offset: text::utf16_at(input, a),
+            length: text::utf16_len(original),
+            original: original.into(),
+            correction,
+            category,
+            explanation: m["explanation"].as_str().unwrap_or("").trim().into(),
+            language: lang.clone(),
+            sentence,
+            corrected: String::new(),
+        });
+    }
+    // Each span carries its sentence with all fixes in that sentence applied.
+    for (span, (_, _, _, s0)) in out.iter_mut().zip(&edits) {
+        let mut fixed = span.sentence.clone();
+        let mut mine: Vec<_> = edits.iter().filter(|e| e.3 == *s0).collect();
+        mine.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (a, b, c, _) in mine {
+            let (x, y) = (a - s0, (b - s0).min(fixed.len()));
+            if fixed.is_char_boundary(x) && fixed.is_char_boundary(y) {
+                fixed.replace_range(x..y, c);
+            }
+        }
+        span.corrected = fixed;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<String> {
+        CATEGORIES.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn validates_spans() {
+        let input = "Hello. She go to school yesterday and buyed a apple.";
+        let reply = r#"</think>```json
+{"language":"en","mistakes":[
+ {"original":"go","correction":"went","category":"grammar","explanation":"Past tense."},
+ {"original":"buyed","correction":"bought","category":"Spelling","explanation":"Irregular verb."},
+ {"original":"not in text","correction":"x","category":"grammar","explanation":""},
+ {"original":"a apple","correction":"an apple","category":"grammar","explanation":"Article."},
+ {"original":"Hello","correction":"Hello","category":"style","explanation":"no-op"}]}```"#;
+        let s = parse_spans(input, reply, "en", &all(), &HashSet::new());
+        assert_eq!(s.len(), 3);
+        assert_eq!((s[0].offset, s[0].length), (11, 2));
+        assert_eq!(s[0].sentence, "She go to school yesterday and buyed a apple.");
+        assert_eq!(s[1].category, "spelling");
+        assert_eq!(s[0].corrected, "She went to school yesterday and bought an apple.");
+        assert_eq!(&input[s[2].offset..s[2].offset + s[2].length], "a");
+    }
+
+    #[test]
+    fn honours_settings_and_feedback() {
+        let input = "She go home.";
+        let reply = r#"{"mistakes":[{"original":"go","correction":"goes","category":"grammar"}]}"#;
+        let ignored: HashSet<String> = ["go".to_string()].into();
+        assert!(parse_spans(input, reply, "en", &all(), &ignored).is_empty());
+        assert!(parse_spans(input, reply, "en", &["spelling".into()], &HashSet::new()).is_empty());
+        assert!(parse_spans(input, "garbage", "en", &all(), &HashSet::new()).is_empty());
+        assert_eq!(parse_spans(input, reply, "en", &all(), &HashSet::new())[0].language, "en");
+    }
+
+    #[test]
+    fn narrows_to_changed_words() {
+        assert_eq!(narrow("she go to the", "she went to the"), (4, "go", "went".into()));
+        assert_eq!(narrow("buy a apple", "buy an apple"), (4, "a", "an".into()));
+        assert_eq!(narrow("I like cats", "I really like cats"), (0, "I", "I really".into()));
+        let long = "Kemarin saya pergi ke pasar dan membeli sayur sayuran yang segar.";
+        assert_eq!(narrow(long, "Kemarin saya pergi ke pasar dan membeli sayur yang segar.").1, "sayur sayuran");
+    }
+
+    #[test]
+    fn detects_language() {
+        assert_eq!(detect_lang("Saya pergi ke pasar kemarin untuk membeli sayur dan buah"), "id");
+        assert_eq!(detect_lang("She went to the market yesterday to buy vegetables"), "en");
+    }
+}

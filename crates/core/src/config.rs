@@ -1,0 +1,105 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// User settings (F7). Secrets are not here: they live in the Keychain (see `secrets`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// "bundled" (compose stack on this Mac) or "remote" (same stack on another host).
+    pub mode: String,
+    pub meridian_url: String,
+    pub chirondb_url: String,
+    pub chat_model: String,
+    pub embed_model: String,
+    /// Set by `init` from the embedding model; collections are created with it.
+    pub embed_dim: usize,
+    /// Set by `init`: true when Meridian answers from its mock provider (no real LLM).
+    pub demo_mode: bool,
+    /// Languages the user writes in (detection hint).
+    pub languages: Vec<String>,
+    /// Enabled check categories.
+    pub categories: Vec<String>,
+    /// Bundle ids the agent never reads.
+    pub denylist: Vec<String>,
+    pub debounce_ms: u64,
+    pub paused: bool,
+    /// Cosine similarity at which a new mistake joins an existing pattern.
+    pub pattern_threshold: f32,
+}
+
+pub const CATEGORIES: [&str; 5] = ["spelling", "grammar", "word_choice", "punctuation", "style"];
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            mode: "bundled".into(),
+            meridian_url: "http://127.0.0.1:8000".into(),
+            chirondb_url: "http://127.0.0.1:7401".into(),
+            chat_model: "gpt-4o-mini".into(),
+            embed_model: "text-embedding-3-small".into(),
+            embed_dim: 0,
+            demo_mode: false,
+            languages: vec!["en".into(), "id".into()],
+            categories: CATEGORIES.iter().map(|s| s.to_string()).collect(),
+            denylist: [
+                "com.1password.1password",
+                "com.agilebits.onepassword7",
+                "com.bitwarden.desktop",
+                "com.apple.keychainaccess",
+                "com.apple.Terminal",
+                "com.googlecode.iterm2",
+                "dev.warp.Warp-Stable",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            debounce_ms: 800,
+            paused: false,
+            pattern_threshold: 0.82,
+        }
+    }
+}
+
+/// `$MYPAL_HOME`, else `~/Library/Application Support/mypal`.
+pub fn home() -> PathBuf {
+    std::env::var_os("MYPAL_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join("Library/Application Support/mypal")
+    })
+}
+
+impl Config {
+    pub fn path() -> PathBuf {
+        home().join("config.json")
+    }
+
+    pub fn load() -> Result<Self> {
+        match std::fs::read_to_string(Self::path()) {
+            Ok(s) => serde_json::from_str(&s).context("config.json is not valid"),
+            Err(_) => Ok(Self::default()),
+        }
+    }
+
+    pub fn save(&self) -> Result<()> {
+        std::fs::create_dir_all(home())?;
+        std::fs::write(Self::path(), serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+
+    /// Set one field from a string (CLI `config set`, app settings).
+    pub fn set(&mut self, key: &str, value: &str) -> Result<()> {
+        let mut v = serde_json::to_value(&*self)?;
+        let cur = v.get(key).with_context(|| format!("unknown setting {key}"))?;
+        let new = match cur {
+            serde_json::Value::String(_) => serde_json::Value::String(value.into()),
+            serde_json::Value::Array(_) => serde_json::Value::Array(
+                value.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| s.into()).collect(),
+            ),
+            _ => serde_json::from_str(value).with_context(|| format!("bad value for {key}"))?,
+        };
+        v[key] = new;
+        *self = serde_json::from_value(v)?;
+        Ok(())
+    }
+}

@@ -1,0 +1,168 @@
+//! First run (schema + Meridian bootstrap, F8-AC3/5), status, delete (F7-AC4), export/import (F7-AC6).
+use crate::{
+    chiron::{RowExt, P},
+    memory::{row_to_mistake, PATTERNS, SENTENCES},
+    secrets, Pal,
+};
+use anyhow::{bail, Result};
+use serde_json::{json, Map, Value};
+
+const TABLES: [(&str, &str); 5] = [
+    ("mistakes", "id TEXT PRIMARY KEY, ts INTEGER, lang TEXT, category TEXT, original TEXT, correction TEXT, sentence TEXT, corrected_sentence TEXT, explanation TEXT, app TEXT, outcome TEXT, pattern_id TEXT"),
+    ("patterns", "id TEXT PRIMARY KEY, lang TEXT, category TEXT, label TEXT, description TEXT, created INTEGER, suppressed INTEGER"),
+    ("goals", "id TEXT PRIMARY KEY, text TEXT, lang TEXT, target_date TEXT, created INTEGER"),
+    ("goal_patterns", "id TEXT PRIMARY KEY, goal_id TEXT, pattern_id TEXT, due INTEGER, interval_days INTEGER"),
+    ("drills", "id TEXT PRIMARY KEY, goal_id TEXT, pattern_id TEXT, kind TEXT, prompt TEXT, choices TEXT, answer TEXT, ts INTEGER, result INTEGER, response TEXT"),
+];
+
+fn to_param(v: &Value) -> P {
+    match v {
+        Value::Number(n) if n.is_i64() => P::I(n.as_i64().unwrap()),
+        Value::Number(n) => P::F(n.as_f64().unwrap_or(0.0)),
+        Value::String(s) => P::T(s.clone()),
+        other => P::T(other.to_string()),
+    }
+}
+
+impl Pal {
+    /// Idempotent first run: Meridian key (Keychain), embedding size, demo-mode probe, schema.
+    pub async fn init(&mut self) -> Result<Value> {
+        self.db.health().await?;
+        self.llm.health().await?;
+        let mut bootstrapped = false;
+        if !self.llm.has_key() {
+            let key = self.llm.bootstrap().await?;
+            secrets::set("meridian-key", &key)?;
+            self.llm.set_key(key);
+            bootstrapped = true;
+        }
+        let dim = self.llm.embed("dimension probe").await?.len();
+        if self.cfg.embed_dim != 0 && self.cfg.embed_dim != dim {
+            bail!("embedding size changed from {} to {dim}: export your data, run `mypal delete all`, then init and import", self.cfg.embed_dim);
+        }
+        self.cfg.embed_dim = dim;
+        let pong = self.llm.chat("Follow the instruction exactly.", "Reply with exactly the word PONG.", 0.0).await?;
+        self.cfg.demo_mode = !pong.to_uppercase().contains("PONG");
+        self.apply_schema().await?;
+        self.cfg.save()?;
+        Ok(json!({"bootstrapped_meridian": bootstrapped, "embed_dim": dim, "demo_mode": self.cfg.demo_mode}))
+    }
+
+    async fn apply_schema(&self) -> Result<()> {
+        let stmts: Vec<String> = TABLES.iter().map(|(t, cols)| format!("CREATE TABLE IF NOT EXISTS {t} ({cols})")).collect();
+        self.db.batch(&stmts.iter().map(|s| (s.as_str(), vec![])).collect::<Vec<_>>()).await?;
+        for (col, text) in [(PATTERNS, false), (SENTENCES, true)] {
+            if !self.db.collection_exists(col).await? {
+                self.db.create_collection(col, self.cfg.embed_dim, text).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stack health and counts (F8-AC2). Never fails: errors are reported in the value.
+    pub async fn status(&self) -> Value {
+        let chirondb = match self.db.health().await {
+            Ok(v) => json!({"ok": true, "version": v}),
+            Err(e) => json!({"ok": false, "error": e.to_string(), "fix": "docker compose up -d chirondb"}),
+        };
+        let meridian = match self.llm.health().await {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "error": e.to_string(), "fix": "docker compose up -d meridian"}),
+        };
+        let mut counts = Map::new();
+        for t in ["mistakes", "patterns", "goals"] {
+            if let Ok(r) = self.db.query(&format!("SELECT COUNT(*) AS n FROM {t}"), vec![]).await {
+                counts.insert(t.into(), r.first().map(|r| r.i("n")).unwrap_or(0).into());
+            }
+        }
+        json!({
+            "mode": self.cfg.mode, "chirondb": chirondb, "meridian": meridian,
+            "meridian_key": self.llm.has_key(), "demo_mode": self.cfg.demo_mode,
+            "embed_dim": self.cfg.embed_dim, "counts": counts, "queued": self.queued(),
+            "paused": self.cfg.paused,
+        })
+    }
+
+    pub async fn delete_mistake(&self, id: &str) -> Result<()> {
+        self.db.delete_where(SENTENCES, json!({"mistake_id": id})).await?;
+        self.db.exec("DELETE FROM mistakes WHERE id = $1", vec![id.into()]).await
+    }
+
+    pub async fn delete_pattern(&self, id: &str) -> Result<()> {
+        self.db.delete_where(SENTENCES, json!({"pattern_id": id})).await?;
+        self.db.delete_where(PATTERNS, json!({"pattern_id": id})).await?;
+        self.db
+            .batch(&[
+                ("DELETE FROM mistakes WHERE pattern_id = $1", vec![id.into()]),
+                ("DELETE FROM goal_patterns WHERE pattern_id = $1", vec![id.into()]),
+                ("DELETE FROM drills WHERE pattern_id = $1", vec![id.into()]),
+                ("DELETE FROM patterns WHERE id = $1", vec![id.into()]),
+            ])
+            .await
+            .map(|_| ())
+    }
+
+    /// Delete mistakes with `from <= ts < to` (unix seconds). Returns how many.
+    pub async fn delete_range(&self, from: i64, to: i64) -> Result<usize> {
+        let ids = self.db.query("SELECT id FROM mistakes WHERE ts >= $1 AND ts < $2", vec![from.into(), to.into()]).await?;
+        for r in &ids {
+            self.delete_mistake(&r.s("id")).await?;
+        }
+        Ok(ids.len())
+    }
+
+    /// Wipe everything and recreate empty storage. The Meridian key is kept.
+    pub async fn delete_all(&self) -> Result<()> {
+        for (t, _) in TABLES {
+            let _ = self.db.exec(&format!("DROP TABLE {t}"), vec![]).await;
+        }
+        for c in [PATTERNS, SENTENCES] {
+            let _ = self.db.drop_collection(c).await;
+        }
+        let _ = std::fs::remove_file(crate::config::home().join("queue.jsonl"));
+        self.apply_schema().await
+    }
+
+    pub async fn export(&self) -> Result<Value> {
+        let mut out = Map::new();
+        for (t, _) in TABLES {
+            out.insert(t.into(), Value::Array(self.db.query(&format!("SELECT * FROM {t}"), vec![]).await?.into_iter().map(Value::Object).collect()));
+        }
+        out.insert("format".into(), "mypal-export-1".into());
+        Ok(Value::Object(out))
+    }
+
+    /// Import an export: rows are inserted (existing ids skipped) and vectors rebuilt with the
+    /// current embedding model, so data moves between bundled and remote mode.
+    pub async fn import(&self, data: &Value) -> Result<usize> {
+        if data["format"] != "mypal-export-1" {
+            bail!("not a myPal export");
+        }
+        let mut n = 0;
+        for (t, _) in TABLES {
+            for row in data[t].as_array().into_iter().flatten().filter_map(|r| r.as_object()) {
+                let id = row.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                if !self.db.query(&format!("SELECT id FROM {t} WHERE id = $1"), vec![id.into()]).await?.is_empty() {
+                    continue;
+                }
+                let cols: Vec<&String> = row.keys().collect();
+                let marks: Vec<String> = (1..=cols.len()).map(|i| format!("${i}")).collect();
+                let sql = format!("INSERT INTO {t} ({}) VALUES ({})", cols.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", "), marks.join(","));
+                self.db.exec(&sql, row.values().map(to_param).collect()).await?;
+                n += 1;
+                if t == "patterns" {
+                    let v = self.llm.embed(&row.s("label")).await?;
+                    self.db.upsert(PATTERNS, id, &v, json!({"lang": row.s("lang"), "category": row.s("category"), "pattern_id": id})).await?;
+                }
+                if t == "mistakes" {
+                    let m = row_to_mistake(row);
+                    if m.outcome != "dismissed" {
+                        let v = self.llm.embed(&m.corrected_sentence).await?;
+                        self.db.upsert(SENTENCES, &m.id, &v, json!({"text": m.corrected_sentence, "lang": m.lang, "category": m.category, "pattern_id": m.pattern_id, "mistake_id": m.id})).await?;
+                    }
+                }
+            }
+        }
+        Ok(n)
+    }
+}
