@@ -1,0 +1,111 @@
+# Backend stack for the writing assistant: ChironDB + GaussMeridian.
+#
+#   cp .env.example .env
+#   docker compose up -d
+#
+# Runs on this Mac (Docker Desktop, OrbStack or Colima) or on a test host such as a test host.
+# The agent and the desktop app run natively on the Mac and talk to:
+#   ChironDB   http://127.0.0.1:7401
+#   Meridian   http://127.0.0.1:8000/v1   (header: x-api-key)
+#
+# Interim: the published Meridian image (3.0.0) still stores its data in SurrealDB and uses
+# Redis. Both go away when a ChironDB-backed Meridian image is published — see
+# docs/tech-stack.md, section 6.
+name: meridian-x-chiron
+
+services:
+  chirondb:
+    image: kevinchiputra/chirondb:${CHIRONDB_TAG:-0.1.0-beta.3}
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      - "127.0.0.1:7401:7401"   # HTTP API, loopback only
+    environment:
+      # The server listens on 0.0.0.0 inside the container; the host port is loopback-only.
+      CHIRONDB_ALLOW_INSECURE_NON_LOOPBACK: "true"
+    volumes:
+      - chirondb-data:/var/lib/chirondb
+    healthcheck:
+      test: ["CMD", "chironctl", "health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+  meridian:
+    image: gaussianid/gaussmeridian:${MERIDIAN_TAG:-3.0.0}
+    platform: linux/amd64        # only amd64 is published; emulated on Apple Silicon
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"   # OpenAI-compatible API, loopback only
+    environment:
+      GAUSSMERIDIAN_DB_URL: ws://surrealdb:8000
+      GAUSSMERIDIAN_DB_NAMESPACE: gaussmeridian
+      GAUSSMERIDIAN_DB_DATABASE: main
+      GAUSSMERIDIAN_DB_USERNAME: root
+      GAUSSMERIDIAN_DB_PASSWORD: ${SURREALDB_PASSWORD:?set SURREALDB_PASSWORD in .env}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      GAUSSMERIDIAN_API_KEY: ${GAUSSMERIDIAN_API_KEY:?set GAUSSMERIDIAN_API_KEY in .env}
+      # No provider key -> bundled mock provider (demo mode).
+      GAUSSMERIDIAN__PROVIDERS__OPENAI__BASE_URL: ${OPENAI_BASE_URL:-http://mock-provider:8080/v1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-mock-key-not-used}
+      # Must be declared even when empty: provider registration fails closed if unset.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      BYOK_MASTER_KEY: ${BYOK_MASTER_KEY:?set BYOK_MASTER_KEY in .env}
+      SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
+      # V2 features (MoA, cascade, guardrails) stay at their default: off.
+    depends_on:
+      surrealdb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-provider:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  mock-provider:
+    image: gaussianid/gaussmeridian-mock:${MERIDIAN_TAG:-3.0.0}
+    platform: linux/amd64
+    restart: unless-stopped
+
+  # --- interim Meridian storage; removed once Meridian runs on ChironDB ---
+  surrealdb:
+    image: surrealdb/surrealdb:v2.0.0
+    user: root
+    restart: unless-stopped
+    command: start --user root --pass ${SURREALDB_PASSWORD:?set SURREALDB_PASSWORD in .env} surrealkv:/data/database.db
+    volumes:
+      - surrealdb-data:/data
+    healthcheck:
+      test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://localhost:8000"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # $$ = expanded by the container shell, keeps the password out of the rendered command line.
+    command: ["sh", "-c", "redis-server --appendonly yes --maxmemory 64mb --maxmemory-policy allkeys-lru --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  chirondb-data:
+  surrealdb-data:
+  redis-data:
