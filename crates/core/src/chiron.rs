@@ -117,18 +117,16 @@ impl Chiron {
         self.batch(&[(sql, ps)]).await.map(|_| ())
     }
 
-    pub async fn collection_exists(&self, name: &str) -> Result<bool> {
-        let res = self.http.get(format!("{}/v1/collections/{name}", self.base)).send().await?;
-        Ok(res.status().is_success())
-    }
-
-    /// Create a collection: dense vectors of `dim`, plus a BM25 index when `text` is set.
+    /// Create a collection (no-op if it exists): dense vectors of `dim`, plus a BM25 index when `text` is set.
     pub async fn create_collection(&self, name: &str, dim: usize, text: bool) -> Result<()> {
         let mut body = json!({"name": name, "vector_dim": dim, "metric": "cosine", "shards": 1, "replicas": 1});
         if text {
             body["text_analyzer"] = "standard".into();
         }
-        self.call(reqwest::Method::POST, "/v1/collections", Some(body)).await.map(|_| ())
+        match self.call(reqwest::Method::POST, "/v1/collections", Some(body)).await {
+            Err(e) if e.to_string().contains("already_exists") => Ok(()),
+            r => r.map(|_| ()),
+        }
     }
 
     pub async fn drop_collection(&self, name: &str) -> Result<()> {

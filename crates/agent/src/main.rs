@@ -1,0 +1,132 @@
+//! myPal agent: runs in the background (LaunchAgent). Watches the focused text field through the
+//! Accessibility API, checks what the user just wrote, underlines mistakes, remembers them, and
+//! serves the local API + UI for the desktop app on 127.0.0.1.
+//!
+//! `MYPAL_HEADLESS=1` runs only the API (CI, servers, tests without Accessibility access).
+mod api;
+mod ax;
+mod ui;
+
+use mypal_core::{config::home, Pal, Span};
+use std::path::PathBuf;
+use std::sync::{atomic::AtomicUsize, Arc, Mutex};
+
+pub struct Shared {
+    pub pal: tokio::sync::RwLock<Pal>,
+    pub token: String,
+    pub ui_dir: PathBuf,
+    pub ui: Mutex<UiState>,
+    pub inflight: AtomicUsize,
+}
+
+/// Results handed from async tasks to the main (AppKit) thread, which polls them.
+#[derive(Default)]
+pub struct UiState {
+    pub results: Vec<CheckResult>,
+    pub rewrites: Option<(u64, Vec<String>)>,
+    pub status_line: String,
+    pub stack_ok: bool,
+    /// What the agent sees right now (GET /api/agent): permission, app, marks and their rects.
+    pub agent: serde_json::Value,
+    /// Card actions requested over the API (automation/tests): (action, index).
+    pub actions: Vec<(String, usize)>,
+}
+
+pub struct CheckResult {
+    pub gen: u64,
+    pub sentence: String,
+    pub spans: Vec<Span>,
+    /// UTF-16 offset of the checked text in the field when known (hotkey on a selection).
+    pub base: Option<usize>,
+}
+
+/// Per-install API token, created once, readable only by the user.
+fn token() -> anyhow::Result<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let p = home().join("api-token");
+    if let Ok(t) = std::fs::read_to_string(&p) {
+        if t.trim().len() >= 32 {
+            return Ok(t.trim().to_string());
+        }
+    }
+    std::fs::create_dir_all(home())?;
+    let t = random_hex()?;
+    std::fs::write(&p, &t)?;
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+    Ok(t)
+}
+
+/// 32 random bytes from the OS, hex.
+fn random_hex() -> anyhow::Result<String> {
+    use std::io::Read;
+    let mut b = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// `$MYPAL_UI_DIR`, else `app/dist` found next to or above the executable (repo checkout),
+/// else the app bundle's Resources.
+fn ui_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("MYPAL_UI_DIR") {
+        return d.into();
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    for dir in exe.ancestors().skip(1) {
+        let cand = dir.join("app/dist");
+        if cand.join("index.html").exists() {
+            return cand;
+        }
+        let res = dir.join("Resources/dist");
+        if res.join("index.html").exists() {
+            return res;
+        }
+    }
+    PathBuf::from("app/dist")
+}
+
+fn main() -> anyhow::Result<()> {
+    let shared = Arc::new(Shared {
+        pal: tokio::sync::RwLock::new(Pal::load()?),
+        token: token()?,
+        ui_dir: ui_dir(),
+        ui: Mutex::new(UiState { status_line: "Starting…".into(), ..Default::default() }),
+        inflight: AtomicUsize::new(0),
+    });
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let port: u16 = std::env::var("MYPAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7410);
+    let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)))?;
+    eprintln!("myPal agent: http://127.0.0.1:{port} (UI from {})", shared.ui_dir.display());
+    let app = api::router(shared.clone());
+    rt.spawn(async move { axum::serve(listener, app).await });
+    rt.spawn(health_loop(shared.clone()));
+    if std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
+        rt.block_on(async { tokio::signal::ctrl_c().await.ok() });
+        return Ok(());
+    }
+    ui::run(shared, rt.handle().clone());
+    Ok(())
+}
+
+/// Stack health for the menu bar (F8-AC2), and delivery of the offline queue (F2-AC3).
+async fn health_loop(s: Arc<Shared>) {
+    loop {
+        let st = s.pal.read().await.status().await;
+        let chiron = st["chirondb"]["ok"] == true;
+        let meridian = st["meridian"]["ok"] == true;
+        let line = match (chiron, meridian) {
+            (true, true) if st["demo_mode"] == true => "Demo mode — no LLM provider configured".to_string(),
+            (true, true) => format!("Stack OK · {} mistakes remembered", st["counts"]["mistakes"]),
+            (false, _) => "ChironDB down — run: docker compose up -d".to_string(),
+            (_, false) => "Meridian down — run: docker compose up -d".to_string(),
+        };
+        if chiron && meridian && st["queued"].as_u64().unwrap_or(0) > 0 {
+            let _ = s.pal.read().await.flush_queue().await;
+        }
+        {
+            let mut u = s.ui.lock().unwrap();
+            u.status_line = line;
+            u.stack_ok = chiron && meridian;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}

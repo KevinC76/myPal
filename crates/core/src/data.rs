@@ -32,7 +32,7 @@ impl Pal {
         let mut bootstrapped = false;
         if !self.llm.has_key() {
             let key = self.llm.bootstrap().await?;
-            secrets::set("meridian-key", &key)?;
+            secrets::set(&secrets::meridian_account(&self.cfg.meridian_url), &key)?;
             self.llm.set_key(key);
             bootstrapped = true;
         }
@@ -52,9 +52,7 @@ impl Pal {
         let stmts: Vec<String> = TABLES.iter().map(|(t, cols)| format!("CREATE TABLE IF NOT EXISTS {t} ({cols})")).collect();
         self.db.batch(&stmts.iter().map(|s| (s.as_str(), vec![])).collect::<Vec<_>>()).await?;
         for (col, text) in [(PATTERNS, false), (SENTENCES, true)] {
-            if !self.db.collection_exists(col).await? {
-                self.db.create_collection(col, self.cfg.embed_dim, text).await?;
-            }
+            self.db.create_collection(col, self.cfg.embed_dim, text).await?;
         }
         Ok(())
     }

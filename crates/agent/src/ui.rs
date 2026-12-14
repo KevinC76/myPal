@@ -1,0 +1,725 @@
+//! AppKit side of the agent (main thread): text observation loop, underline overlay, correction
+//! card, menu-bar item and global hotkeys.
+//!
+//! ponytail: the focused field is polled every 300 ms instead of AXObserver callbacks. One AX read
+//! per tick is negligible CPU; switch to AXObserver if idle CPU ever measures above ~0%.
+use crate::{ax, CheckResult, Shared};
+use block2::RcBlock;
+use mypal_core::{text, Span};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject};
+use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::ptr::NonNull;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
+
+/// One underlined mistake.
+struct Mark {
+    id: u64,
+    sentence: String,
+    span: Span,
+    /// Absolute UTF-16 offset of the checked text when known (selection hotkey); otherwise the
+    /// sentence is located in the field's current value on every tick.
+    base: Option<usize>,
+    /// Text rect in Cocoa screen coordinates, for drawing and hit-testing.
+    rect: Option<NSRect>,
+}
+
+struct Agent {
+    mtm: MainThreadMarker,
+    shared: Arc<Shared>,
+    rt: Handle,
+    handler: Retained<Handler>,
+    overlay: Retained<NSWindow>,
+    card: Retained<NSPanel>,
+    status_title: Retained<NSMenuItem>,
+    pause_item: Retained<NSMenuItem>,
+    _status_item: Retained<NSStatusItem>,
+    _monitors: Vec<Retained<AnyObject>>,
+    element: Option<ax::Element>,
+    bundle: String,
+    gen: u64,
+    last_value: String,
+    last_change: Instant,
+    checked: HashSet<String>,
+    marks: Vec<Mark>,
+    next_id: u64,
+    drawn: Vec<(i64, i64, i64)>,
+    card_mark: Option<u64>,
+    rewrites: Vec<String>,
+    asked_trust: bool,
+    /// Card opened over the API stays until an API action closes it.
+    pinned: bool,
+    /// Consecutive ticks without a readable text field; a single AX timeout is not a focus change.
+    misses: u32,
+}
+
+thread_local! {
+    static AGENT: RefCell<Option<Agent>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Agent) -> R) -> Option<R> {
+    AGENT.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; Handler has no Drop impl.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MyPalHandler"]
+    struct Handler;
+
+    impl Handler {
+        #[unsafe(method(accept:))]
+        fn accept(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.accept());
+        }
+        #[unsafe(method(dismiss:))]
+        fn dismiss(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.dismiss());
+        }
+        #[unsafe(method(improve:))]
+        fn improve(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.improve());
+        }
+        #[unsafe(method(pick:))]
+        fn pick(&self, sender: Option<&NSControl>) {
+            let i = sender.map(|s| s.tag()).unwrap_or(-1);
+            with(|a| a.pick(i));
+        }
+        #[unsafe(method(closeCard:))]
+        fn close_card(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.hide_card());
+        }
+        #[unsafe(method(togglePause:))]
+        fn toggle_pause(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.toggle_pause());
+        }
+        #[unsafe(method(openApp:))]
+        fn open_app(&self, _sender: Option<&AnyObject>) {
+            open_app();
+        }
+        #[unsafe(method(quit:))]
+        fn quit(&self, _sender: Option<&AnyObject>) {
+            let mtm = MainThreadMarker::new().unwrap();
+            NSApplication::sharedApplication(mtm).terminate(None);
+        }
+    }
+);
+
+impl Handler {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
+/// The desktop app if installed, else the same UI in the browser.
+fn open_app() {
+    let app = std::env::var("MYPAL_APP").unwrap_or_else(|_| "/Applications/myPal.app".into());
+    let port = std::env::var("MYPAL_PORT").unwrap_or_else(|_| "7410".into());
+    let target = if std::path::Path::new(&app).exists() { app } else { format!("http://127.0.0.1:{port}") };
+    let _ = std::process::Command::new("/usr/bin/open").arg(target).spawn();
+}
+
+fn ns(s: &str) -> Retained<NSString> {
+    NSString::from_str(s)
+}
+
+/// Height of the primary screen: AX uses a top-left origin on it, Cocoa a bottom-left one.
+fn primary_height(mtm: MainThreadMarker) -> f64 {
+    NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height).unwrap_or(0.0)
+}
+
+pub fn run(shared: Arc<Shared>, rt: Handle) {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    // MYPAL_DOCK=1 shows a Dock icon (regular app); used to let screen-capture tools see the overlay.
+    app.setActivationPolicy(if std::env::var("MYPAL_DOCK").is_ok_and(|v| v == "1") {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    });
+    let handler = Handler::new(mtm);
+
+    // Overlay: transparent, click-through, spans every screen, above normal windows.
+    let mut union = NSRect::ZERO;
+    for s in NSScreen::screens(mtm).iter() {
+        let f = s.frame();
+        union = if union.size.width == 0.0 { f } else { union_rect(union, f) };
+    }
+    let overlay = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            union,
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    overlay.setOpaque(false);
+    overlay.setBackgroundColor(Some(&NSColor::clearColor()));
+    overlay.setIgnoresMouseEvents(true);
+    overlay.setHasShadow(false);
+    overlay.setLevel(NSStatusWindowLevel);
+    overlay.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    unsafe { overlay.setReleasedWhenClosed(false) };
+    overlay.orderFrontRegardless();
+
+    // Card: a HUD panel that never takes focus from the app being typed in (F1-AC5).
+    let card = {
+        NSPanel::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 120.0)),
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::UtilityWindow
+                | NSWindowStyleMask::HUDWindow
+                | NSWindowStyleMask::NonactivatingPanel,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    card.setTitle(&ns("myPal"));
+    card.setFloatingPanel(true);
+    card.setBecomesKeyOnlyIfNeeded(true);
+    card.setHidesOnDeactivate(false);
+    card.setLevel(NSStatusWindowLevel + 1);
+    unsafe { card.setReleasedWhenClosed(false) };
+
+    // Menu-bar item (F1-AC8, F8-AC2).
+    let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
+    if let Some(b) = status_item.button(mtm) {
+        b.setTitle(&ns("✎"));
+    }
+    let menu = NSMenu::new(mtm);
+    let item = |title: &str, action: Option<objc2::runtime::Sel>, key: &str| {
+        let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), action, &ns(key)) };
+        unsafe { it.setTarget(Some(&handler)) };
+        menu.addItem(&it);
+        it
+    };
+    let status_title = item("Starting…", None, "");
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let pause_item = item("Pause checking  (⌃⌥⌘P)", Some(sel!(togglePause:)), "");
+    item("Open myPal", Some(sel!(openApp:)), "");
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    item("Quit myPal", Some(sel!(quit:)), "");
+    status_item.setMenu(Some(&menu));
+
+    // Global monitors: clicks on underlines, and hotkeys ⌃⌥⌘P (pause) / ⌃⌥⌘K (check selection).
+    let mut monitors = vec![];
+    let click = RcBlock::new(|_ev: NonNull<NSEvent>| {
+        let p = NSEvent::mouseLocation();
+        with(|a| a.on_click(p));
+    });
+    monitors.extend(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &click));
+    let keys = RcBlock::new(|ev: NonNull<NSEvent>| {
+        let ev = unsafe { ev.as_ref() };
+        let want = NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command;
+        if !ev.modifierFlags().contains(want) {
+            return;
+        }
+        match ev.charactersIgnoringModifiers().map(|c| c.to_string().to_lowercase()).as_deref() {
+            Some("p") => {
+                with(|a| a.toggle_pause());
+            }
+            Some("k") => {
+                with(|a| a.check_selection());
+            }
+            _ => {}
+        }
+    });
+    monitors.extend(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &keys));
+
+    AGENT.with(|a| {
+        *a.borrow_mut() = Some(Agent {
+            mtm,
+            shared,
+            rt,
+            handler,
+            overlay,
+            card,
+            status_title,
+            pause_item,
+            _status_item: status_item,
+            _monitors: monitors,
+            element: None,
+            bundle: String::new(),
+            gen: 0,
+            last_value: String::new(),
+            last_change: Instant::now(),
+            checked: HashSet::new(),
+            marks: vec![],
+            next_id: 1,
+            drawn: vec![],
+            card_mark: None,
+            rewrites: vec![],
+            asked_trust: false,
+            pinned: false,
+            misses: 0,
+        })
+    });
+
+    let tick = RcBlock::new(|_t: NonNull<NSTimer>| {
+        with(|a| a.tick());
+    });
+    let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.3, true, &tick) };
+    app.run();
+}
+
+fn union_rect(a: NSRect, b: NSRect) -> NSRect {
+    let x0 = a.origin.x.min(b.origin.x);
+    let y0 = a.origin.y.min(b.origin.y);
+    let x1 = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
+    let y1 = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
+    NSRect::new(NSPoint::new(x0, y0), NSSize::new(x1 - x0, y1 - y0))
+}
+
+fn utf16_slice(s: &str, start: usize, len: usize) -> Option<String> {
+    let u: Vec<u16> = s.encode_utf16().collect();
+    u.get(start..start + len).map(String::from_utf16_lossy)
+}
+
+impl Agent {
+    fn settings(&self) -> (bool, Vec<String>, u64) {
+        match self.shared.pal.try_read() {
+            Ok(p) => (p.cfg.paused, p.cfg.denylist.clone(), p.cfg.debounce_ms),
+            Err(_) => (false, vec![], 800),
+        }
+    }
+
+    fn tick(&mut self) {
+        // Results and status from async tasks.
+        let (results, rewrites, status, actions) = {
+            let mut u = self.shared.ui.lock().unwrap();
+            (std::mem::take(&mut u.results), u.rewrites.take(), u.status_line.clone(), std::mem::take(&mut u.actions))
+        };
+        let (paused, denylist, debounce) = self.settings();
+        let trusted = ax::trusted(false);
+        let line = if !trusted { "Grant Accessibility access in System Settings".to_string() } else { status };
+        self.status_title.setTitle(&ns(&line));
+        self.pause_item.setTitle(&ns(if paused { "Resume checking  (⌃⌥⌘P)" } else { "Pause checking  (⌃⌥⌘P)" }));
+        for r in results {
+            self.add_marks(r);
+        }
+        for (action, i) in actions {
+            match action.as_str() {
+                "open" => {
+                    if let Some(id) = self.marks.get(i).map(|m| m.id) {
+                        self.pinned = true;
+                        self.card_mark = Some(id);
+                        self.rewrites.clear();
+                        self.show_card();
+                    }
+                }
+                "accept" => self.accept(),
+                "dismiss" => self.dismiss(),
+                "improve" => self.improve(),
+                "pick" => self.pick(i as isize),
+                _ => self.hide_card(),
+            }
+        }
+        if let Some((id, rw)) = rewrites {
+            if self.card_mark == Some(id) {
+                self.rewrites = rw;
+                self.show_card();
+            }
+        }
+        if !trusted && !self.asked_trust {
+            self.asked_trust = true;
+            ax::trusted(true); // system prompt, once per run (F7-AC5)
+        }
+        if paused || !trusted {
+            self.leave_element();
+            self.shared.ui.lock().unwrap().agent = serde_json::json!({"trusted": trusted, "paused": paused, "watching": false});
+            return;
+        }
+        let Some(el) = ax::Element::focused().filter(|e| e.is_text_input()) else {
+            self.misses += 1;
+            if self.misses >= 3 && self.card_mark.is_none() {
+                self.leave_element();
+            }
+            return;
+        };
+        self.misses = 0;
+        if el.pid() == std::process::id() as i32 {
+            return;
+        }
+        let bundle = NSRunningApplication::runningApplicationWithProcessIdentifier(el.pid())
+            .and_then(|a| a.bundleIdentifier())
+            .map(|b| b.to_string())
+            .unwrap_or_default();
+        if denylist.contains(&bundle) {
+            self.leave_element();
+            return;
+        }
+        let value = el.string("AXValue").unwrap_or_default();
+        if self.element.as_ref() != Some(&el) {
+            self.leave_element();
+            // Text already in the field is not sent: only what the user writes now (privacy rules).
+            self.checked = text::sentences(&value).into_iter().map(|(_, s)| s.to_string()).collect();
+            self.element = Some(el.clone());
+            self.bundle = bundle;
+            self.gen += 1;
+            self.last_value = value.clone();
+        }
+        if value != self.last_value {
+            self.last_value = value.clone();
+            self.last_change = Instant::now();
+        }
+        self.locate_marks(&el, &value);
+        let idle = self.last_change.elapsed() >= Duration::from_millis(debounce);
+        if idle && self.shared.inflight.load(Ordering::SeqCst) == 0 {
+            let fresh: Vec<String> = text::sentences(&value)
+                .into_iter()
+                .map(|(_, s)| s.to_string())
+                .filter(|s| s.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !self.checked.contains(s))
+                .collect();
+            for s in fresh {
+                self.checked.insert(s.clone());
+                self.spawn_check(s, None);
+            }
+        }
+        self.draw();
+        self.publish(true);
+    }
+
+    fn publish(&self, watching: bool) {
+        let marks: Vec<serde_json::Value> = self
+            .marks
+            .iter()
+            .map(|m| serde_json::json!({
+                "original": m.span.original, "correction": m.span.correction, "category": m.span.category,
+                "sentence": m.sentence,
+                "rect": m.rect.map(|r| [r.origin.x, r.origin.y, r.size.width, r.size.height]),
+            }))
+            .collect();
+        self.shared.ui.lock().unwrap().agent = serde_json::json!({
+            "trusted": true, "watching": watching, "app": self.bundle,
+            "checked_sentences": self.checked.len(), "marks": marks,
+            "card_open": self.card_mark.is_some(), "rewrites": self.rewrites,
+        });
+    }
+
+    fn spawn_check(&self, sentence: String, base: Option<usize>) {
+        let shared = self.shared.clone();
+        let gen = self.gen;
+        shared.inflight.fetch_add(1, Ordering::SeqCst);
+        self.rt.spawn(async move {
+            let spans = shared.pal.read().await.check(&sentence).await.unwrap_or_default();
+            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans, base });
+            shared.inflight.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+
+    fn record(&self, span: &Span, outcome: &str) {
+        let shared = self.shared.clone();
+        let (span, app, outcome) = (span.clone(), self.bundle.clone(), outcome.to_string());
+        self.rt.spawn(async move {
+            let _ = shared.pal.read().await.record_or_queue(&span, &app, &outcome).await;
+        });
+    }
+
+    fn add_marks(&mut self, r: CheckResult) {
+        if r.gen != self.gen {
+            return;
+        }
+        for span in r.spans {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.marks.push(Mark { id, sentence: r.sentence.clone(), span, base: r.base, rect: None });
+        }
+        // Selection hotkey: no underline to click, open the card right away (F1-AC7).
+        if let Some(m) = self.marks.iter().rev().find(|m| m.base.is_some()) {
+            if self.card_mark.is_none() {
+                self.card_mark = Some(m.id);
+                self.rewrites.clear();
+                self.show_card();
+            }
+        }
+    }
+
+    /// Absolute UTF-16 range of a mark in `value`, or None when its text changed (F1-AC4).
+    fn range_of(m: &Mark, value: &str) -> Option<ax::CFRange> {
+        let start = match m.base {
+            Some(b) => b + m.span.offset,
+            None => text::utf16_at(value, value.find(&m.sentence)?) + m.span.offset,
+        };
+        (utf16_slice(value, start, m.span.length)? == m.span.original)
+            .then_some(ax::CFRange { location: start as isize, length: m.span.length as isize })
+    }
+
+    fn locate_marks(&mut self, el: &ax::Element, value: &str) {
+        let h = primary_height(self.mtm);
+        let mut gone = vec![];
+        for m in &mut self.marks {
+            match Self::range_of(m, value) {
+                Some(r) => {
+                    m.rect = if m.base.is_some() {
+                        None
+                    } else {
+                        el.bounds(r).map(|b| {
+                            NSRect::new(NSPoint::new(b.origin.x, h - b.origin.y - b.size.height), NSSize::new(b.size.width, b.size.height))
+                        })
+                    }
+                }
+                None => gone.push(m.id),
+            }
+        }
+        // Text under a mark changed: the user fixed it themselves; remember it as shown.
+        for id in gone {
+            if let Some(i) = self.marks.iter().position(|m| m.id == id) {
+                let m = self.marks.remove(i);
+                self.record(&m.span, "shown");
+                if self.card_mark == Some(id) {
+                    self.hide_card();
+                }
+            }
+        }
+    }
+
+    fn leave_element(&mut self) {
+        if std::env::var("MYPAL_DEBUG").is_ok() && self.element.is_some() {
+            eprintln!("leave element");
+        }
+        for m in std::mem::take(&mut self.marks) {
+            if m.base.is_none() {
+                self.record(&m.span, "shown");
+            }
+        }
+        self.element = None;
+        self.hide_card();
+        self.draw();
+    }
+
+    fn draw(&mut self) {
+        let lines: Vec<(i64, i64, i64)> = self
+            .marks
+            .iter()
+            .filter_map(|m| m.rect)
+            .map(|r| (r.origin.x as i64, r.origin.y as i64, r.size.width as i64))
+            .collect();
+        if lines == self.drawn {
+            return;
+        }
+        let win = self.overlay.frame().origin;
+        let Some(view) = self.overlay.contentView() else { return };
+        view.setSubviews(&NSArray::new());
+        let color = NSColor::systemRedColor().colorWithAlphaComponent(0.85);
+        for &(x, y, w) in &lines {
+            let frame = NSRect::new(NSPoint::new(x as f64 - win.x, y as f64 - win.y - 1.0), NSSize::new(w as f64, 2.0));
+            let line = NSBox::initWithFrame(self.mtm.alloc(), frame);
+            line.setBoxType(NSBoxType::Custom);
+            line.setTitlePosition(NSTitlePosition::NoTitle);
+            line.setBorderWidth(0.0);
+            line.setFillColor(&color);
+            view.addSubview(&line);
+        }
+        self.drawn = lines;
+    }
+
+    fn on_click(&mut self, p: NSPoint) {
+        if std::env::var("MYPAL_DEBUG").is_ok() {
+            eprintln!("click at {:?}", (p.x, p.y));
+        }
+        let hit = self.marks.iter().find(|m| {
+            m.rect.is_some_and(|r| {
+                p.x >= r.origin.x && p.x <= r.origin.x + r.size.width && p.y >= r.origin.y - 3.0 && p.y <= r.origin.y + r.size.height
+            })
+        });
+        match hit.map(|m| m.id) {
+            Some(id) => {
+                self.card_mark = Some(id);
+                self.rewrites.clear();
+                self.show_card();
+            }
+            None if self.pinned => {}
+            None => self.hide_card(),
+        }
+    }
+
+    fn card_target(&self) -> Option<&Mark> {
+        self.card_mark.and_then(|id| self.marks.iter().find(|m| m.id == id))
+    }
+
+    fn show_card(&mut self) {
+        let Some(m) = self.card_target() else { return self.hide_card() };
+        let mtm = self.mtm;
+        let label = |s: &str, bold: bool| {
+            let l = NSTextField::wrappingLabelWithString(&ns(s), mtm);
+            l.setPreferredMaxLayoutWidth(300.0);
+            if bold {
+                l.setFont(Some(&NSFont::boldSystemFontOfSize(14.0)));
+            }
+            Retained::into_super(Retained::into_super(l))
+        };
+        let button = |title: &str, action: objc2::runtime::Sel, tag: isize| {
+            let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(&self.handler), Some(action), mtm) };
+            b.setTag(tag);
+            Retained::into_super(Retained::into_super(b))
+        };
+        let mut rows: Vec<Retained<NSView>> = vec![];
+        let mut buttons: Vec<Retained<NSView>> = vec![];
+        if self.rewrites.is_empty() {
+            rows.push(label(&format!("{}  →  {}", m.span.original, m.span.correction), true));
+            if !m.span.explanation.is_empty() {
+                rows.push(label(&m.span.explanation, false));
+            }
+            rows.push(label(&format!("{} · {}", m.span.category.replace('_', " "), m.span.language), false));
+            buttons.push(button("Accept", sel!(accept:), 0));
+            buttons.push(button("Dismiss", sel!(dismiss:), 0));
+            if m.base.is_none() {
+                buttons.push(button("Improve…", sel!(improve:), 0));
+            }
+        } else {
+            rows.push(label("Rewrite the sentence:", true));
+            for (i, r) in self.rewrites.iter().enumerate() {
+                buttons.push(button(r, sel!(pick:), i as isize));
+            }
+            buttons.push(button("Cancel", sel!(closeCard:), 0));
+        }
+        let brow = NSStackView::stackViewWithViews(&NSArray::from_retained_slice(&buttons), mtm);
+        brow.setOrientation(if self.rewrites.is_empty() {
+            NSUserInterfaceLayoutOrientation::Horizontal
+        } else {
+            NSUserInterfaceLayoutOrientation::Vertical
+        });
+        brow.setAlignment(NSLayoutAttribute::Leading);
+        rows.push(Retained::into_super(brow));
+        let stack = NSStackView::stackViewWithViews(&NSArray::from_retained_slice(&rows), mtm);
+        stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        stack.setAlignment(NSLayoutAttribute::Leading);
+        stack.setSpacing(8.0);
+        stack.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 14.0, bottom: 12.0, right: 14.0 });
+        let size = stack.fittingSize();
+        self.card.setContentView(Some(&stack));
+        self.card.setContentSize(size);
+        let anchor = match m.rect {
+            Some(r) => NSPoint::new(r.origin.x, r.origin.y - 6.0),
+            None => {
+                let p = NSEvent::mouseLocation();
+                NSPoint::new(p.x, p.y - 12.0)
+            }
+        };
+        self.card.setFrameTopLeftPoint(anchor);
+        self.card.orderFrontRegardless();
+    }
+
+    fn hide_card(&mut self) {
+        self.pinned = false;
+        self.card_mark = None;
+        self.rewrites.clear();
+        self.card.orderOut(None);
+    }
+
+    fn take_card_mark(&mut self) -> Option<Mark> {
+        let id = self.card_mark?;
+        let i = self.marks.iter().position(|m| m.id == id)?;
+        Some(self.marks.remove(i))
+    }
+
+    /// Replace exactly the mark's range in the source field (F1-AC6).
+    fn accept(&mut self) {
+        let Some(m) = self.take_card_mark() else { return self.hide_card() };
+        if let Some(el) = self.element.clone() {
+            let value = el.string("AXValue").unwrap_or_default();
+            if let Some(r) = Self::range_of(&m, &value) {
+                if el.replace(r, &m.span.correction) {
+                    // Siblings in the same sentence now live in the corrected sentence.
+                    let new_sentence = m.sentence.replacen(&m.span.original, &m.span.correction, 1);
+                    let delta = text::utf16_len(&m.span.correction) as isize - m.span.length as isize;
+                    for o in self.marks.iter_mut().filter(|o| o.sentence == m.sentence && o.base == m.base) {
+                        o.sentence = new_sentence.clone();
+                        if o.span.offset > m.span.offset {
+                            o.span.offset = (o.span.offset as isize + delta) as usize;
+                        }
+                    }
+                    self.checked.insert(new_sentence);
+                    self.last_value = el.string("AXValue").unwrap_or_default();
+                    self.last_change = Instant::now();
+                } else {
+                    // App refused the edit (no settable range): put the fix on the clipboard.
+                    let pb = NSPasteboard::generalPasteboard();
+                    pb.clearContents();
+                    pb.setString_forType(&ns(&m.span.correction), unsafe { NSPasteboardTypeString });
+                }
+            }
+        }
+        self.record(&m.span, "accepted");
+        self.hide_card();
+        self.draw();
+    }
+
+    fn dismiss(&mut self) {
+        if let Some(m) = self.take_card_mark() {
+            self.record(&m.span, "dismissed");
+        }
+        self.hide_card();
+        self.draw();
+    }
+
+    /// Rewrites for the mark's sentence (F4-AC1 from the card).
+    fn improve(&mut self) {
+        let Some(m) = self.card_target() else { return };
+        let (id, sentence) = (m.id, m.sentence.clone());
+        let shared = self.shared.clone();
+        self.rt.spawn(async move {
+            let rw = shared.pal.read().await.improve(&sentence, "neutral").await.unwrap_or_default();
+            shared.ui.lock().unwrap().rewrites = Some((id, rw));
+        });
+    }
+
+    /// Replace the whole sentence with the chosen rewrite (F4-AC3).
+    fn pick(&mut self, i: isize) {
+        let Some(rw) = self.rewrites.get(i as usize).cloned() else { return };
+        let Some(m) = self.take_card_mark() else { return };
+        if let Some(el) = self.element.clone() {
+            let value = el.string("AXValue").unwrap_or_default();
+            if let Some(pos) = value.find(&m.sentence) {
+                let r = ax::CFRange { location: text::utf16_at(&value, pos) as isize, length: text::utf16_len(&m.sentence) as isize };
+                if el.replace(r, &rw) {
+                    self.checked.insert(rw);
+                    self.marks.retain(|o| o.sentence != m.sentence);
+                    self.last_value = el.string("AXValue").unwrap_or_default();
+                }
+            }
+        }
+        self.record(&m.span, "accepted");
+        self.hide_card();
+        self.draw();
+    }
+
+    fn toggle_pause(&mut self) {
+        let shared = self.shared.clone();
+        self.rt.spawn(async move {
+            let mut p = shared.pal.write().await;
+            p.cfg.paused = !p.cfg.paused;
+            let _ = p.cfg.save();
+        });
+    }
+
+    /// ⌃⌥⌘K: check the selection in apps without text ranges (F1-AC7).
+    fn check_selection(&mut self) {
+        let Some(el) = ax::Element::focused() else { return };
+        let Some(sel) = el.string("AXSelectedText").filter(|s| !s.trim().is_empty()) else { return };
+        let base = el.selected_range().map(|r| r.location as usize).unwrap_or(0);
+        if self.element.as_ref() != Some(&el) {
+            self.leave_element();
+            self.element = Some(el);
+            self.gen += 1;
+        }
+        self.spawn_check(sel, Some(base));
+    }
+}
+

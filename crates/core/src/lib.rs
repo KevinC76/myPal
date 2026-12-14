@@ -45,7 +45,14 @@ impl Pal {
     /// Load config and the Meridian key (Keychain, or `MYPAL_MERIDIAN_KEY`).
     pub fn load() -> Result<Self> {
         let cfg = config::Config::load()?;
-        Ok(Self::with(cfg, secrets::get("meridian-key")))
+        let key = secrets::get(&secrets::meridian_account(&cfg.meridian_url));
+        Ok(Self::with(cfg, key))
+    }
+
+    /// Rebuild clients after a settings change (endpoints, models).
+    pub fn reload(&mut self) {
+        let key = secrets::get(&secrets::meridian_account(&self.cfg.meridian_url));
+        *self = Self::with(self.cfg.clone(), key);
     }
 
     pub fn with(cfg: config::Config, key: Option<String>) -> Self {

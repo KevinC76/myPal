@@ -10,7 +10,13 @@ use std::process::{Command, Stdio};
 const SERVICE: &str = "mypal";
 
 fn env_name(name: &str) -> String {
-    format!("MYPAL_{}", name.to_uppercase().replace('-', "_"))
+    let base = name.split(':').next().unwrap_or(name);
+    format!("MYPAL_{}", base.to_uppercase().replace('-', "_"))
+}
+
+/// Keychain account for the Meridian key of one endpoint (bundled and remote stacks differ).
+pub fn meridian_account(url: &str) -> String {
+    format!("meridian-key:{}", url.trim_end_matches('/'))
 }
 
 pub fn get(name: &str) -> Option<String> {
@@ -26,7 +32,7 @@ pub fn get(name: &str) -> Option<String> {
 }
 
 pub fn set(name: &str, value: &str) -> Result<()> {
-    if value.contains(['"', '\n', '\\']) {
+    if value.contains(['"', '\n', '\\']) || name.contains([' ', '"']) {
         bail!("secret contains characters the Keychain helper does not accept");
     }
     let mut child = Command::new("/usr/bin/security")
