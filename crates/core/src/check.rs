@@ -16,9 +16,6 @@ pub struct Span {
     pub language: String,
     /// The sentence containing the mistake (what gets stored, never the whole document).
     pub sentence: String,
-    /// That sentence with every mistake found in it fixed.
-    #[serde(default)]
-    pub corrected: String,
 }
 
 const SYSTEM: &str = r#"You are a careful proofreader for any language. List every real mistake: spelling, grammar (tense, agreement, articles, plurals), word_choice, punctuation, style. Each mistake is the SHORTEST exact substring of the text that is wrong, plus its replacement. Never return a whole sentence. Never flag correct text.
@@ -107,7 +104,6 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
     let lang = v["language"].as_str().filter(|l| l.len() == 2).unwrap_or(hint).to_lowercase();
     let sentences = text::sentences(input);
     let mut used: Vec<(usize, usize)> = vec![];
-    let mut edits: Vec<(usize, usize, String, usize)> = vec![];
     let mut out = vec![];
     for m in v["mistakes"].as_array().into_iter().flatten() {
         let original = m["original"].as_str().unwrap_or("").trim();
@@ -144,9 +140,7 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
         }
         let (a, b) = (a0 + off, a0 + off + original.len());
         used.push((a, b));
-        let (s0, sentence) = sentences.iter().rev().find(|(s, _)| *s <= a).copied().unwrap_or((0, input));
-        edits.push((a, b, correction.clone(), s0));
-        let sentence = sentence.to_string();
+        let sentence = sentences.iter().rev().find(|(s, _)| *s <= a).map_or(input, |(_, s)| *s).to_string();
         out.push(Span {
             offset: text::utf16_at(input, a),
             length: text::utf16_len(original),
@@ -156,21 +150,7 @@ pub fn parse_spans(input: &str, reply: &str, hint: &str, enabled: &[String], ign
             explanation: m["explanation"].as_str().unwrap_or("").trim().into(),
             language: lang.clone(),
             sentence,
-            corrected: String::new(),
         });
-    }
-    // Each span carries its sentence with all fixes in that sentence applied.
-    for (span, (_, _, _, s0)) in out.iter_mut().zip(&edits) {
-        let mut fixed = span.sentence.clone();
-        let mut mine: Vec<_> = edits.iter().filter(|e| e.3 == *s0).collect();
-        mine.sort_by_key(|e| std::cmp::Reverse(e.0));
-        for (a, b, c, _) in mine {
-            let (x, y) = (a - s0, (b - s0).min(fixed.len()));
-            if fixed.is_char_boundary(x) && fixed.is_char_boundary(y) {
-                fixed.replace_range(x..y, c);
-            }
-        }
-        span.corrected = fixed;
     }
     out
 }
@@ -198,7 +178,6 @@ mod tests {
         assert_eq!((s[0].offset, s[0].length), (11, 2));
         assert_eq!(s[0].sentence, "She go to school yesterday and buyed a apple.");
         assert_eq!(s[1].category, "spelling");
-        assert_eq!(s[0].corrected, "She went to school yesterday and bought an apple.");
         assert_eq!(&input[s[2].offset..s[2].offset + s[2].length], "a");
     }
 

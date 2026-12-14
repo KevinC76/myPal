@@ -97,6 +97,8 @@ impl Pal {
             .filter(|t| corrections.iter().any(|c| contains_word(t, c)))
             .map(|t| Example { text: t.into(), source: "own".into() })
             .collect();
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|e| seen.insert(e.text.to_lowercase()));
         if out.len() < 2 {
             let reply = self
                 .llm

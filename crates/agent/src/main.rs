@@ -100,6 +100,7 @@ fn main() -> anyhow::Result<()> {
     rt.spawn(async move { axum::serve(listener, app).await });
     rt.spawn(health_loop(shared.clone()));
     if std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
+        shared.ui.lock().unwrap().agent = serde_json::json!({"headless": true});
         rt.block_on(async { tokio::signal::ctrl_c().await.ok() });
         return Ok(());
     }

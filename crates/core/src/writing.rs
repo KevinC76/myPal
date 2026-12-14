@@ -78,7 +78,12 @@ impl Pal {
             )
             .await?;
         let mut out = list(&reply, "alternatives");
-        out.retain(|a| !a.eq_ignore_ascii_case(phrase) && !["pleasant", "lovely", "fine"].contains(&a.as_str()));
+        let max_words = phrase.split_whitespace().count() + 2;
+        out.retain(|a| {
+            !a.eq_ignore_ascii_case(phrase)
+                && !["pleasant", "lovely", "fine"].contains(&a.as_str())
+                && a.split_whitespace().count() <= max_words
+        });
         out.dedup();
         out.truncate(3);
         Ok(out)

@@ -54,11 +54,8 @@ impl Pal {
     }
 
     async fn record_at(&self, span: &Span, app: &str, outcome: &str, ts: i64) -> Result<Mistake> {
-        let corrected_sentence = if span.corrected.is_empty() {
-            span.sentence.replacen(&span.original, &span.correction, 1)
-        } else {
-            span.corrected.clone()
-        };
+        // Only this mistake's fix: other spans in the sentence may be dismissed as false alarms.
+        let corrected_sentence = span.sentence.replacen(&span.original, &span.correction, 1);
         let mut m = Mistake {
             id: new_id(),
             ts,

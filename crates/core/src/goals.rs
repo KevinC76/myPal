@@ -48,6 +48,16 @@ pub struct PatternProgress {
 
 const DAY: i64 = 86_400;
 
+/// `response` uses `correction` and no longer contains `original` as a word.
+pub fn fixed(response: &str, original: &str, correction: &str) -> bool {
+    let words: Vec<String> = response.split(|c: char| !c.is_alphanumeric() && c != '\'').map(|w| w.to_lowercase()).collect();
+    let has = |phrase: &str| {
+        let p: Vec<String> = phrase.split_whitespace().map(|w| w.to_lowercase()).collect();
+        !p.is_empty() && words.windows(p.len()).any(|w| w == p.as_slice())
+    };
+    has(correction) && (correction.to_lowercase().contains(&original.to_lowercase()) || !has(original))
+}
+
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
     let n = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -221,9 +231,15 @@ impl Pal {
                 .await?;
             let v = extract_json(&reply).unwrap_or_default();
             (v["correct"].as_bool().unwrap_or(false), v["feedback"].as_str().unwrap_or("").to_string())
+        } else if d.s("kind") == "fix" {
+            // The sentence may hold other mistakes too: pass when this one is fixed.
+            let m = self.db.query("SELECT original, correction FROM mistakes WHERE corrected_sentence = $1 LIMIT 1", vec![expected.clone().into()]).await?;
+            let ok = normalize(response) == normalize(&expected)
+                || m.first().is_some_and(|m| fixed(response, &m.s("original"), &m.s("correction")));
+            (ok, if ok { String::new() } else { format!("Expected: {expected}") })
         } else {
             let ok = normalize(response) == normalize(&expected);
-            (ok, if ok { "Correct.".into() } else { format!("Expected: {expected}") })
+            (ok, if ok { String::new() } else { format!("Expected: {expected}") })
         };
         let link = format!("{}:{}", d.s("goal_id"), d.s("pattern_id"));
         let cur = self.db.query("SELECT interval_days FROM goal_patterns WHERE id = $1", vec![link.clone().into()]).await?;
@@ -275,5 +291,8 @@ mod tests {
     #[test]
     fn normalizes_answers() {
         assert_eq!(super::normalize("  She  WENT home. "), super::normalize("she went home"));
+        assert!(super::fixed("Yesterday she went to the shop", "go", "went"));
+        assert!(!super::fixed("Yesterday she go to the shop", "go", "went"));
+        assert!(super::fixed("He has two cats.", "cat", "cats"));
     }
 }

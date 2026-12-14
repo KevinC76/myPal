@@ -1,0 +1,16 @@
+[package]
+name = "mypal-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "myPal desktop window (Tauri): opens the agent's local UI"
+
+[[bin]]
+name = "mypal-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
