@@ -27,13 +27,16 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   chip, card, Accept, Dismiss, Improve, Tab through the API, a real Tab key and a clearer-sentence
   suggestion accepted with Tab. It must end with 0 failed, except the steps that rely on a pattern
   the user marked "not a mistake", which its NOTE line names: report those as PARTIAL with the note.
+- F1 in browsers: `node tests/browser-e2e.mjs` drives the agent in a Chrome window, in a textarea and
+  in a rich-text editor: underline under the word, Accept, Tab, caret. It must end with 0 failed.
 - F1 sentence suggestions: `mypal suggest` on a wordy sentence of 8+ words returns a shorter
   sentence with the same meaning and language (English and Indonesian), and on a clear sentence
   returns null; `POST /api/suggest` agrees with the CLI.
 - F2 memory: `mypal check --record accepted` stores mistakes; `mypal mistakes` shows them with
   lang, category, sentence, outcome and a pattern id; similar mistakes share a pattern.
 - F2 offline: set chirondb_url to an unused port with `mypal config set`, record a mistake (it is
-  queued: `mypal status` shows queued > 0), restore the URL, `mypal flush` delivers it. Always
+  queued: `mypal status` shows queued > 0), restore the URL, `mypal flush` delivers it
+  exactly once (count the rows, also after several `mypal flush` one after another). Always
   restore chirondb_url to http://127.0.0.1:7401 afterwards.
 - F3 common mistakes: `mypal patterns` ranks by count with trend and own examples; filters --days,
   --lang, --category work; `mypal examples <id>` returns correct-usage sentences (source own or
@@ -51,7 +54,8 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   next review out; `goal progress` shows drill counts and the real-world 14-day trend.
 - F7 settings and data: `mypal config set` changes and persists a setting (restore it after);
   `mypal export` then `mypal import` of that file reports 0 new rows (ids exist); delete a single
-  mistake with `mypal delete mistake <id>` and confirm it is gone. Do NOT run `delete all`.
+  mistake with `mypal delete mistake <id>` and confirm it is gone; deleting it again answers 0;
+  `mypal delete goal <id>` removes a goal and its drills. Delete every goal and mistake you create. Do NOT run `delete all`.
 - API parity: repeat one call per feature through the agent API with curl.
 - Test suites (each must end with 0 failed): `cargo test --workspace` (unit and property tests),
   `scripts/diff-test.py` (CLI vs API differential, export/import round trip, shared input
