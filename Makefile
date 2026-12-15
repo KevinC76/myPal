@@ -1,5 +1,5 @@
 # myPal: `docker compose up -d` starts ChironDB + Meridian; `make run` builds and starts the rest.
-.PHONY: run build app bundle agent test e2e diff ui-e2e claude-test
+.PHONY: run build app bundle agent test e2e diff ui-e2e browser-e2e claude-test
 
 build:
 	cargo build -p mypal-core -p mypal-agent -p mypal-app
@@ -37,6 +37,9 @@ diff: build
 # Every view of the app in headless Chrome against the real agent and stack.
 ui-e2e: build app
 	node tests/ui-e2e.mjs
+
+browser-e2e: build
+	node tests/browser-e2e.mjs
 
 # Agent against TextEdit (needs Accessibility for the terminal).
 e2e: build

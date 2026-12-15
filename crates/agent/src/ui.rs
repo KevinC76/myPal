@@ -50,6 +50,8 @@ struct Agent {
     bundle: String,
     gen: u64,
     last_value: String,
+    /// Apps already asked to switch their Accessibility tree on.
+    woken: HashSet<i32>,
     last_change: Instant,
     checked: HashSet<String>,
     marks: Vec<Mark>,
@@ -191,6 +193,23 @@ fn srgb(hex: u32) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(c(16), c(8), c(0), 1.0)
 }
 
+/// Chromium browsers by bundle id prefix (beta and dev channels included). See `ax::wake`.
+const BROWSERS: [&str; 8] = [
+    "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.", "com.vivaldi.", "com.operasoftware.",
+    "org.chromium.", "ai.perplexity.comet",
+];
+
+fn bundle_of(pid: i32) -> String {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|a| a.bundleIdentifier())
+        .map(|b| b.to_string())
+        .unwrap_or_default()
+}
+
+fn front_pid() -> Option<i32> {
+    NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier())
+}
+
 fn primary_height(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height).unwrap_or(0.0)
 }
@@ -290,6 +309,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             bundle: String::new(),
             gen: 0,
             last_value: String::new(),
+        woken: HashSet::new(),
             last_change: Instant::now(),
             checked: HashSet::new(),
             marks: vec![],
@@ -390,16 +410,16 @@ impl Agent {
         }
         let Some(el) = self.element.clone() else { return false };
         // The Tab must be for the watched field, not for an app the user has just switched to.
-        if ax::Element::focused().as_ref() != Some(&el) {
+        if ax::Element::focused(front_pid()).as_ref() != Some(&el) {
             if std::env::var("MYPAL_DEBUG").is_ok() {
                 eprintln!("tab: focus is not the watched field");
             }
             return false;
         }
         let value = el.text();
-        let target = self.nearest(&value, el.selected_range(), TAB_REACH);
+        let target = self.nearest(&value, el.caret(&value), TAB_REACH);
         if std::env::var("MYPAL_DEBUG").is_ok() {
-            eprintln!("tab: caret {:?}, target {target:?}", el.selected_range().map(|r| (r.location, r.length)));
+            eprintln!("tab: caret {:?}, target {target:?}", el.caret(&value).map(|r| (r.location, r.length)));
         }
         let Some(id) = target else { return false };
         self.card_mark = Some(id);
@@ -456,7 +476,13 @@ impl Agent {
             self.shared.ui.lock().unwrap().agent = serde_json::json!({"trusted": trusted, "paused": paused, "watching": false});
             return;
         }
-        let Some(el) = ax::Element::focused().filter(|e| e.is_text_input()) else {
+        if let Some(pid) = ax::watch_pid().or_else(front_pid) {
+            if self.woken.insert(pid) {
+                let id = bundle_of(pid);
+                ax::wake(pid, BROWSERS.iter().any(|b| id.starts_with(b)));
+            }
+        }
+        let Some(el) = ax::Element::focused(front_pid()).filter(|e| e.is_text_input()) else {
             self.misses += 1;
             if self.misses >= 3 && self.card_mark.is_none() {
                 self.leave_element();
@@ -467,10 +493,7 @@ impl Agent {
         if el.pid() == std::process::id() as i32 {
             return;
         }
-        let bundle = NSRunningApplication::runningApplicationWithProcessIdentifier(el.pid())
-            .and_then(|a| a.bundleIdentifier())
-            .map(|b| b.to_string())
-            .unwrap_or_default();
+        let bundle = bundle_of(el.pid());
         if denylist.contains(&bundle) {
             self.leave_element();
             return;
@@ -496,7 +519,7 @@ impl Agent {
         if let Some(t) = &self.tap {
             t.enable(); // macOS disables a tap that once ran slow; switching it back on is cheap
         }
-        let caret = el.selected_range();
+        let caret = el.caret(&value);
         self.tab_id = if self.tab_accepts() { self.nearest(&value, caret, TAB_REACH) } else { None };
         // One chip only, on the mark nearest the caret, numbered in reading order.
         self.chip = self.nearest(&value, caret, isize::MAX).map(|id| {
@@ -609,13 +632,20 @@ impl Agent {
     fn locate_marks(&mut self, el: &ax::Element, value: &str) {
         let h = primary_height(self.mtm);
         let mut gone = vec![];
+        // Looked up at most once a tick, and only when the field itself gives no position.
+        let mut parts: Option<Vec<ax::Part>> = None;
+        let frame = if self.marks.is_empty() { None } else { el.frame() };
         for m in &mut self.marks {
             match Self::range_of(m, value) {
                 Some(r) => {
                     m.rect = if m.base.is_some() {
                         None
                     } else {
-                        el.bounds(r).map(|b| {
+                        let b = el.bounds(r).or_else(|| {
+                            let b = ax::bounds_in(parts.get_or_insert_with(|| el.parts(value)), r)?;
+                            frame.map_or(true, |f| f.is_intersects(&b)).then_some(b) // scrolled out of view: no line
+                        });
+                        b.map(|b| {
                             NSRect::new(NSPoint::new(b.origin.x, h - b.origin.y - b.size.height), NSSize::new(b.size.width, b.size.height))
                         })
                     }
@@ -949,7 +979,7 @@ impl Agent {
 
     /// ⌃⌥⌘K: check the selection in apps without text ranges (F1-AC7).
     fn check_selection(&mut self) {
-        let Some(el) = ax::Element::focused() else { return };
+        let Some(el) = ax::Element::focused(front_pid()) else { return };
         let Some(sel) = el.string("AXSelectedText").filter(|s| !s.trim().is_empty()) else { return };
         let base = el.selected_range().map(|r| r.location as usize).unwrap_or(0);
         if self.element.as_ref() != Some(&el) {

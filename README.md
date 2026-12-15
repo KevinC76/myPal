@@ -70,6 +70,7 @@ PROPTEST_CASES=1000000 cargo test --release props   # long property run
 scripts/smoke.sh           # the compose stack: ChironDB SQL/vector/hybrid, Meridian end to end
 make diff                  # differential: CLI vs local API on the same data, export/import round trip
 make ui-e2e                # every view of the app in headless Chrome against the real agent
+make browser-e2e           # the background agent in a Chrome window (underline, Accept, Tab)
 make e2e                   # the agent in TextEdit: underline, card, Accept, Dismiss, Improve
 make bundle                # target/debug/bundle/macos/myPal.app with the agent and UI inside
 CLAUDE_CONFIG_DIR=~/.claude make claude-test   # every feature, tested by Claude Code

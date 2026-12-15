@@ -8,7 +8,7 @@ anyhow = "1.0.105"
 axum = "0.8.9"
 block2 = "0.6.2"
 core-foundation = "0.10.1"
-core-graphics = "0.25.0"
+core-graphics = { version = "0.25.0", features = ["elcapitan"] } # post_to_pid
 mypal-core = { version = "0.1.0", path = "../core" }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSWindow", "NSPanel", "NSView", "NSBox", "NSColor", "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSTextField", "NSMenu", "NSMenuItem", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSGraphics", "NSText", "NSFont", "NSStackView", "NSLayoutConstraint", "NSButtonCell", "NSActionCell", "NSCell", "NSUserInterfaceLayout", "NSImage", "NSImageView"] }
