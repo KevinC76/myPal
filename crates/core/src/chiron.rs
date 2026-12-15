@@ -117,6 +117,11 @@ impl Chiron {
         self.batch(&[(sql, ps)]).await.map(|_| ())
     }
 
+    /// Is there a row with this id? `table` is always one of ours, never input.
+    pub async fn exists(&self, table: &str, id: &str) -> Result<bool> {
+        Ok(!self.query(&format!("SELECT id FROM {table} WHERE id = $1"), vec![id.into()]).await?.is_empty())
+    }
+
     /// Create a collection (no-op if it exists): dense vectors of `dim`, plus a BM25 index when `text` is set.
     pub async fn create_collection(&self, name: &str, dim: usize, text: bool) -> Result<()> {
         let mut body = json!({"name": name, "vector_dim": dim, "metric": "cosine", "shards": 1, "replicas": 1});

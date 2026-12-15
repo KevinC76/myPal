@@ -160,7 +160,7 @@ impl Pal {
     }
 
     async fn goal_exists(&self, goal_id: &str) -> Result<()> {
-        if self.db.query("SELECT id FROM goals WHERE id = $1", vec![goal_id.into()]).await?.is_empty() {
+        if !self.db.exists("goals", goal_id).await? {
             crate::user_bail!("no goal {goal_id}");
         }
         Ok(())

@@ -4,7 +4,7 @@ core, so on the same data and the same input they must agree. Also checks that e
 a no-op (round trip) and that both front ends reject the same bad input.
 
 Needs the stack up, `make build`, `mypal init` done. Starts its own headless agent on :7422.
-Writes only two test mistakes (app "diff-cli" / "diff-api") and deletes them again.
+Writes a few test mistakes (apps "diff-*") and one goal, and deletes them again.
 
     scripts/diff-test.py            # exit 0 = every comparison agreed
 """
@@ -99,6 +99,39 @@ try:
     same("delete answers alike", cli("delete", "mistake", rec_c["id"])[1] if rec_c else None,
          api("POST", "/delete", {"kind": "mistake", "id": rec_a["id"]})[1] if rec_a else None)
 
+    same("deleting it again deletes nothing", {"deleted": 0}, cli("delete", "mistake", rec_c["id"])[1] if rec_c else None)
+    same("api agrees", {"deleted": 0}, api("POST", "/delete", {"kind": "mistake", "id": rec_a["id"]})[1] if rec_a else None)
+
+    print("== offline queue: several senders at once store each mistake once")
+    if spans:
+        queue = os.path.join(HOME, "queue.jsonl")
+        with open(queue, "a") as f:
+            for i in range(4):
+                f.write(json.dumps({"span": spans[0], "app": "diff-queue", "outcome": "accepted", "ts": 1700000000 + i}) + "\n")
+        senders = [subprocess.Popen([CLI, "flush"], stdout=subprocess.DEVNULL) for _ in range(4)]
+        for s in senders:
+            s.wait()
+        for _ in range(60):  # the running agent may be the sender: let it finish
+            if cli("status")[1]["queued"] == 0:
+                break
+            time.sleep(1)
+        stored = [m for m in api("GET", "/export")[1]["mistakes"] if m["app"] == "diff-queue"]
+        same("each queued mistake stored once", [1700000000 + i for i in range(4)], sorted(m["ts"] for m in stored))
+        for m in stored:
+            cli("delete", "mistake", m["id"])
+
+    print("== goals: add, then delete with its drills")
+    goal = cli("goal", "add", "diff-test goal", "--lang", "en")[1]
+    same("goal deleted", {"deleted": 1}, api("POST", "/delete", {"kind": "goal", "id": goal["id"]})[1])
+    same("goal is gone", {"deleted": 0}, cli("delete", "goal", goal["id"])[1])
+    left = api("GET", "/export")[1]
+    same("nothing of it is left", [], [r for t in ("goals", "goal_patterns", "drills") for r in left[t] if goal["id"] in (r["id"], r.get("goal_id"))])
+
+    print("== alternatives: same answer shape")
+    alt = {"phrase": "makan", "translation": "Saya makan nasi.", "to": "id"}
+    same("alternatives shape", sorted(cli("alternatives", "makan", "--in", alt["translation"], "--to", "id")[1]),
+         sorted(api("POST", "/alternatives", alt)[1]))
+
     print("== export -> import round trip is a no-op")
     before = api("GET", "/export")[1]
     same("api import of own export inserts nothing", {"imported": 0}, api("POST", "/import", before)[1])
@@ -119,6 +152,9 @@ try:
         ("answer of unknown drill", ("goal", "answer", "no-such-drill", "x"), "POST", "/drills/no-such-drill/answer", {"response": "x"}),
         ("import of a non-export", ("import", "/dev/null"), "POST", "/import", {"x": 1}),
         ("master an unknown pattern", ("master", "no-such-pattern"), "POST", "/patterns/no-such-pattern/master", {"on": True}),
+        ("suppress an unknown pattern", ("suppress", "no-such-pattern"), "POST", "/patterns/no-such-pattern/suppress", {"on": True}),
+        ("record an unknown outcome", ("check", "She go home.", "--record", "bogus"), "POST", "/record",
+         {"span": spans[0] if spans else None, "app": "diff-api", "outcome": "bogus"}),
         ("config bad value", ("config", "set", "debounce_ms", "fast"), "PUT", "/config", {"debounce_ms": "fast"}),
         ("alternatives for a phrase not in the translation", ("alternatives", "pizza", "--in", "Saya makan nasi.", "--to", "id"),
          "POST", "/alternatives", {"phrase": "pizza", "translation": "Saya makan nasi.", "to": "id"}),

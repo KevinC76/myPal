@@ -137,10 +137,15 @@ impl Pal {
 
     /// Mark a pattern as "not a mistake" (or undo); suppressed patterns are no longer flagged (F3-AC4).
     /// Check a pattern off as mastered, or put it back on the list (`on = false`).
-    pub async fn master(&self, pattern_id: &str, on: bool) -> Result<()> {
-        if self.db.query("SELECT id FROM patterns WHERE id = $1", vec![pattern_id.into()]).await?.is_empty() {
+    async fn pattern_exists(&self, pattern_id: &str) -> Result<()> {
+        if !self.db.exists("patterns", pattern_id).await? {
             crate::user_bail!("no pattern {pattern_id}");
         }
+        Ok(())
+    }
+
+    pub async fn master(&self, pattern_id: &str, on: bool) -> Result<()> {
+        self.pattern_exists(pattern_id).await?;
         self.db.exec("DELETE FROM mastered WHERE id = $1", vec![pattern_id.into()]).await?;
         if on {
             self.db.exec("INSERT INTO mastered (id, ts) VALUES ($1, $2)", vec![pattern_id.into(), now().into()]).await?;
@@ -149,6 +154,7 @@ impl Pal {
     }
 
     pub async fn suppress(&self, pattern_id: &str, on: bool) -> Result<()> {
+        self.pattern_exists(pattern_id).await?;
         self.db
             .exec("UPDATE patterns SET suppressed = $1 WHERE id = $2", vec![(on as i64).into(), pattern_id.into()])
             .await

@@ -19,7 +19,7 @@ enum Cmd {
     /// Stack health, mode, counts, offline queue.
     Status,
     /// F1: check text ("-" = stdin). --record stores every span with that outcome (F2).
-    Check { text: String, #[arg(long)] record: Option<String>, #[arg(long, default_value = "cli")] app: String },
+    Check { text: String, #[arg(long, value_parser = mypal_core::OUTCOMES)] record: Option<String>, #[arg(long, default_value = "cli")] app: String },
     /// F2: recent mistakes.
     Mistakes { #[arg(long, default_value_t = 20)] limit: i64 },
     /// F3: patterns ranked by frequency.
@@ -65,6 +65,8 @@ enum GoalCmd {
 enum DeleteCmd {
     Mistake { id: String },
     Pattern { id: String },
+    /// A goal and its drills; your mistakes and patterns stay
+    Goal { id: String },
     /// Unix seconds, from inclusive, to exclusive.
     Range { from: i64, to: i64 },
     All { #[arg(long)] yes: bool },
@@ -153,8 +155,9 @@ async fn run(cmd: Cmd) -> Result<Value> {
             GoalCmd::Progress { goal } => serde_json::to_value(pal.progress(&goal).await?)?,
         },
         Cmd::Delete { what } => match what {
-            DeleteCmd::Mistake { id } => pal.delete_mistake(&id).await.map(|_| json!({"deleted": 1}))?,
-            DeleteCmd::Pattern { id } => pal.delete_pattern(&id).await.map(|_| json!({"deleted": 1}))?,
+            DeleteCmd::Mistake { id } => json!({"deleted": pal.delete_mistake(&id).await?}),
+            DeleteCmd::Pattern { id } => json!({"deleted": pal.delete_pattern(&id).await?}),
+            DeleteCmd::Goal { id } => json!({"deleted": pal.delete_goal(&id).await?}),
             DeleteCmd::Range { from, to } => json!({"deleted": pal.delete_range(from, to).await?}),
             DeleteCmd::All { yes } => {
                 anyhow::ensure!(yes, "this deletes every mistake, pattern and goal; pass --yes");

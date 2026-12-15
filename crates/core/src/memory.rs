@@ -3,7 +3,8 @@ use crate::{chiron::RowExt, config::home, llm::extract_json, new_id, now, Pal, S
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::path::Path;
 
 pub const PATTERNS: &str = "mypal_patterns";
 pub const SENTENCES: &str = "mypal_sentences";
@@ -38,6 +39,38 @@ fn queue_path() -> std::path::PathBuf {
     home().join("queue.jsonl")
 }
 
+pub const OUTCOMES: [&str; 3] = ["accepted", "shown", "dismissed"];
+
+fn check_outcome(outcome: &str) -> Result<()> {
+    if !OUTCOMES.contains(&outcome) {
+        crate::user_bail!("unknown outcome {outcome:?}: use one of {}", OUTCOMES.join(", "));
+    }
+    Ok(())
+}
+
+fn lock_file(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new().create(true).truncate(false).write(true).open(path)
+}
+
+/// Run `f` on the queue's lines while no other process edits the file. Never hold this across an await.
+fn edit_queue<T>(path: &Path, f: impl FnOnce(&mut Vec<String>) -> T) -> std::io::Result<T> {
+    let lock = lock_file(&path.with_extension("lock"))?;
+    lock.lock()?; // released when `lock` drops, also if the process dies
+    let body = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        r => r.unwrap_or_default(),
+    };
+    let mut lines: Vec<String> = body.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
+    let before = lines.clone();
+    let out = f(&mut lines);
+    if lines != before {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+        std::fs::rename(&tmp, path)?;
+    }
+    Ok(out)
+}
+
 /// Transport failures are queued; anything else is a real error.
 fn is_offline(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout()))
@@ -61,11 +94,13 @@ pub fn pattern_key(category: &str, original: &str, correction: &str) -> String {
 impl Pal {
     /// Store a mistake with its outcome. Dismissed spans are kept only as feedback (no pattern).
     pub async fn record(&self, span: &Span, app: &str, outcome: &str) -> Result<Mistake> {
+        check_outcome(outcome)?;
         self.record_at(span, app, outcome, now(), None).await
     }
 
     /// `corrected` overrides the corrected sentence when the caller fixed every span in it.
     pub async fn record_corrected(&self, span: &Span, app: &str, outcome: &str, corrected: &str) -> Result<Mistake> {
+        check_outcome(outcome)?;
         self.record_at(span, app, outcome, now(), Some(corrected)).await
     }
 
@@ -185,14 +220,14 @@ impl Pal {
 
     /// Record, or queue locally when the server is unreachable. `None` = queued.
     pub async fn record_or_queue(&self, span: &Span, app: &str, outcome: &str) -> Result<Option<Mistake>> {
+        check_outcome(outcome)?;
         let _ = self.flush_queue().await;
         match self.record(span, app, outcome).await {
             Ok(m) => Ok(Some(m)),
             Err(e) if is_offline(&e) => {
                 std::fs::create_dir_all(home())?;
                 let line = serde_json::to_string(&Queued { span: span.clone(), app: app.into(), outcome: outcome.into(), ts: now() })?;
-                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(queue_path())?;
-                writeln!(f, "{line}")?;
+                edit_queue(&queue_path(), |q| q.push(line))?;
                 Ok(None)
             }
             Err(e) => Err(e),
@@ -201,18 +236,29 @@ impl Pal {
 
     /// Deliver queued records in order; stops at the first failure. Returns how many were sent.
     pub async fn flush_queue(&self) -> Result<usize> {
-        let Ok(body) = std::fs::read_to_string(queue_path()) else { return Ok(0) };
-        let lines: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty()).collect();
+        if self.queued() == 0 {
+            return Ok(0);
+        }
+        // The CLI and every agent share the queue: one sender at a time, or a row is stored twice.
+        let sender = lock_file(&home().join("queue.flush.lock"))?;
+        if sender.try_lock().is_err() {
+            return Ok(0);
+        }
         let mut sent = 0;
-        for l in &lines {
-            let q: Queued = serde_json::from_str(l)?;
+        while let Some(line) = edit_queue(&queue_path(), |q| q.first().cloned())? {
+            let q: Queued = serde_json::from_str(&line)?;
             if self.record_at(&q.span, &q.app, &q.outcome, q.ts, None).await.is_err() {
                 break;
             }
+            // Only the sender removes rows, and new ones go to the end: the first is still this one
+            // (unless `delete all` emptied the queue meanwhile).
+            edit_queue(&queue_path(), |q| {
+                if q.first() == Some(&line) {
+                    q.remove(0);
+                }
+            })?;
             sent += 1;
         }
-        let rest = lines[sent..].join("\n");
-        std::fs::write(queue_path(), if rest.is_empty() { rest } else { rest + "\n" })?;
         Ok(sent)
     }
 
@@ -243,5 +289,39 @@ pub(crate) fn row_to_mistake(r: &crate::chiron::Row) -> Mistake {
         app: r.s("app"),
         outcome: r.s("outcome"),
         pattern_id: r.s("pattern_id"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_edits_from_many_writers_lose_nothing() {
+        let dir = std::env::temp_dir().join(format!("mypal-queue-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("queue.jsonl");
+        std::thread::scope(|s| {
+            for w in 0..8 {
+                let path = &path;
+                s.spawn(move || (0..25).for_each(|i| edit_queue(path, |q| q.push(format!("{w}-{i}"))).unwrap()));
+            }
+        });
+        let mut seen = std::collections::HashSet::new();
+        while let Some(l) = edit_queue(&path, |q| (!q.is_empty()).then(|| q.remove(0))).unwrap() {
+            assert!(seen.insert(l));
+        }
+        assert_eq!(seen.len(), 200);
+        // A second sender is refused while the first holds the lock, even in the same process.
+        let (a, b) = (lock_file(&dir.join("f")).unwrap(), lock_file(&dir.join("f")).unwrap());
+        a.try_lock().unwrap();
+        assert!(b.try_lock().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn outcomes_are_checked() {
+        assert!(OUTCOMES.iter().all(|o| check_outcome(o).is_ok()));
+        assert!(check_outcome("bogus").unwrap_err().is::<crate::UserError>());
     }
 }

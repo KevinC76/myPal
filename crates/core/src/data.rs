@@ -94,12 +94,29 @@ impl Pal {
         })
     }
 
-    pub async fn delete_mistake(&self, id: &str) -> Result<()> {
+    /// Returns how many were deleted: 0 when there is no such mistake.
+    pub async fn delete_mistake(&self, id: &str) -> Result<usize> {
+        let found = self.db.exists("mistakes", id).await?;
         self.db.delete_where(SENTENCES, json!({"mistake_id": id})).await?;
-        self.db.exec("DELETE FROM mistakes WHERE id = $1", vec![id.into()]).await
+        self.db.exec("DELETE FROM mistakes WHERE id = $1", vec![id.into()]).await?;
+        Ok(found as usize)
     }
 
-    pub async fn delete_pattern(&self, id: &str) -> Result<()> {
+    /// A goal with its drills. The mistakes and patterns it was built from stay.
+    pub async fn delete_goal(&self, id: &str) -> Result<usize> {
+        let found = self.db.exists("goals", id).await?;
+        self.db
+            .batch(&[
+                ("DELETE FROM drills WHERE goal_id = $1", vec![id.into()]),
+                ("DELETE FROM goal_patterns WHERE goal_id = $1", vec![id.into()]),
+                ("DELETE FROM goals WHERE id = $1", vec![id.into()]),
+            ])
+            .await?;
+        Ok(found as usize)
+    }
+
+    pub async fn delete_pattern(&self, id: &str) -> Result<usize> {
+        let found = self.db.exists("patterns", id).await?;
         self.db.delete_where(SENTENCES, json!({"pattern_id": id})).await?;
         self.db.delete_where(PATTERNS, json!({"pattern_id": id})).await?;
         self.db
@@ -110,8 +127,8 @@ impl Pal {
                 ("DELETE FROM mastered WHERE id = $1", vec![id.into()]),
                 ("DELETE FROM patterns WHERE id = $1", vec![id.into()]),
             ])
-            .await
-            .map(|_| ())
+            .await?;
+        Ok(found as usize)
     }
 
     /// Delete mistakes with `from <= ts < to` (unix seconds). Returns how many.

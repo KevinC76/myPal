@@ -234,7 +234,7 @@ async fn alternatives(State(s): S, Json(b): Json<Alt>) -> R {
     if b.phrase.trim().is_empty() || !b.translation.to_lowercase().contains(&b.phrase.trim().to_lowercase()) {
         return bad(format!("\"{}\" is not part of the translation", b.phrase));
     }
-    ok(s.pal.read().await.alternatives(&b.phrase, &b.translation, &b.to).await)
+    ok(s.pal.read().await.alternatives(&b.phrase, &b.translation, &b.to).await.map(|a| json!({"alternatives": a})))
 }
 
 async fn goals(State(s): S) -> R {
@@ -322,8 +322,9 @@ async fn delete(State(s): S, Json(b): Json<Del>) -> R {
     let pal = s.pal.read().await;
     let id = b.id.unwrap_or_default();
     ok(match b.kind.as_str() {
-        "mistake" => pal.delete_mistake(&id).await.map(|_| json!({"deleted": 1})),
-        "pattern" => pal.delete_pattern(&id).await.map(|_| json!({"deleted": 1})),
+        "mistake" => pal.delete_mistake(&id).await.map(|n| json!({"deleted": n})),
+        "pattern" => pal.delete_pattern(&id).await.map(|n| json!({"deleted": n})),
+        "goal" => pal.delete_goal(&id).await.map(|n| json!({"deleted": n})),
         "range" => pal.delete_range(b.from.unwrap_or(0), b.to.unwrap_or(0)).await.map(|n| json!({"deleted": n})),
         "all" => pal.delete_all().await.map(|_| json!({"deleted": "all"})),
         k => return bad(format!("unknown delete kind {k}")),

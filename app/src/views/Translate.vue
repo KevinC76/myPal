@@ -46,7 +46,7 @@ async function alternatives(index: number) {
   if (!word || !result.value) return
   picked.value = { index, word, alts: null }
   try {
-    const alts = await api<string[]>('/alternatives', { body: { phrase: word, translation: result.value.text, to: to.value } })
+    const { alternatives: alts } = await api<{ alternatives: string[] }>('/alternatives', { body: { phrase: word, translation: result.value.text, to: to.value } })
     if (picked.value?.index === index) picked.value.alts = alts
   } catch (e) { if (picked.value) picked.value.error = (e as Error).message }
 }

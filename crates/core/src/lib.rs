@@ -21,7 +21,7 @@ pub use check::{fix_all, fix_one, Span};
 #[cfg(test)]
 mod props;
 pub use goals::{Drill, Goal};
-pub use memory::Mistake;
+pub use memory::{Mistake, OUTCOMES};
 pub use patterns::{Example, PatternStat};
 
 use anyhow::Result;
