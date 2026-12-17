@@ -1,6 +1,6 @@
-/* Hallmark · shape: app screen · genre: editorial · theme: Ink (deal 1/3, seed desktop-app-writing-assistant-a72d·0f9faf6a·2026-12-14·r0), recoloured: brand (logo ivory main, near-black ink, honey state tint) · redesign: restyle, first iteration (by request)
+/* Hallmark · shape: app screen · genre: editorial · theme: Ink (deal 1/3, seed desktop-app-writing-assistant-a72d·0f9faf6a·2026-12-14·r0), recoloured: brand v2 (canvas, pink tags, mauve focus and better-word state, brown family for text and primary actions) · redesign: restyle, second iteration (by request)
  * nav: icon sidebar (by request: four destinations, earned by the owner's call not the count), settings as an icon top right beside the status tag · signature: the mistake checklist, each recurring pattern a row you tick off when mastered, with your own wrong and right words, per-day bars and the count; ticked rows move to Achieved with days clean · states: loading, empty, error, full · ink: paper
- * axes: light+dark/grotesk-sans/ivory-ink · posture: restrained · contrast: pass (AA, checked per pair; strip bars ink-2, honey only as tag fill) · v2.0.0 */
+ * axes: light+dark/grotesk-sans/canvas-brown · posture: restrained · contrast: pass (AA, every text pair in both modes checked by tests/ui-e2e.mjs; strip bars ink-2, pink only as tag fill, mauve focus ring 3:1+) · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: H, with view titles gone each screen leads with its own controls, so the first control row carries the page */
 /* Hallmark · dropped @click="suppress(undo, false)" · the Undo notice now reverts an ignore or a mastered tick through revert() */
 @import url("./tokens.css");

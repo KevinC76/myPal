@@ -8,14 +8,19 @@
   --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  /* myPal palette, first iteration: the logo's ivory is the main colour; near-black ink carries text and the
-     primary action (no brown); the logo's honey tints state tags only. */
-  --color-paper: #F9F6EF; --color-paper-2: #F2EEE4; --color-paper-3: #E9E3D6;
-  --color-ink: #1F1C18; --color-ink-2: #45403A; --color-muted: #6B655C;
-  --color-rule: #DDD6C8; --color-rule-2: #ECE6DA;
-  --color-accent: #1F1C18; --color-accent-hover: #3A352F; --color-accent-ink: #F9F6EF; --color-accent-strong: #45403A;
-  --color-pop: #DDB98E; --color-pop-soft: #F1E4CF; --color-pop-ink: #1F1C18;
-  --color-focus: #1F1C18;
+  /* myPal palette, second iteration (2026-12-17, F9): four anchors, canvas #FBEBDA, pink #F8BED7,
+     mauve #C092AD, brown #92745B; every other colour is a shade of one of them. The brown family
+     carries text and the primary action, pink marks pal and highlight tags, mauve the better-word
+     state and the focus ring. Values pinned by docs/plans/2026-12-17-demo-pal.md (the agent's overlay
+     test reads them); surfaces and rules are shades of the canvas. */
+  --color-paper: #FBEBDA; --color-paper-2: #F4E0CB; --color-paper-3: #EBD3BA;
+  --color-ink: #3B2E24; --color-ink-2: #523F31; --color-muted: #6E5442;
+  --color-brown: #92745B;
+  --color-rule: #DCC3AA; --color-rule-2: #EBD8C4;
+  --color-accent: #6E5442; --color-accent-hover: #5A4435; --color-accent-ink: #FBEBDA; --color-accent-strong: #523F31;
+  --color-pop: #F8BED7; --color-pop-soft: #F8BED7; --color-pop-ink: #3B2E24;
+  --color-mauve: #C092AD; --color-mauve-strong: #9A6A8C;
+  --color-focus: #9A6A8C;
   --font-display: "Epilogue", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "IBM Plex Mono", ui-monospace, monospace;
   --radius-card: 12px; --radius-pill: 999px; --rule-hair: 1px;
@@ -23,16 +28,18 @@
   --tracking-display: -0.04em; --display-weight: 700;
 }
 
-/* Dark: warm near-black canvas; ivory is the type and the primary action. */
+/* Dark: a dark brown canvas, light text from the canvas family, pink and mauve as accents. */
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --color-paper: #171613; --color-paper-2: #201E1A; --color-paper-3: #2B2823;
-    --color-ink: #F9F6EF; --color-ink-2: #E6E0D3; --color-muted: #A9A297;
-    --color-rule: #3A3630; --color-rule-2: #2B2823;
-    --color-accent: #F9F6EF; --color-accent-hover: #E9E3D6; --color-accent-ink: #171613; --color-accent-strong: #E6E0D3;
-    --color-pop-soft: #3A3123; --color-pop-ink: #F1E4CF;
-    --color-focus: #F9F6EF;
+    --color-paper: #1E1813; --color-paper-2: #281F18; --color-paper-3: #33281F;
+    --color-ink: #FBEBDA; --color-ink-2: #EAD7C3; --color-muted: #C9AE96;
+    --color-rule: #4A3C30; --color-rule-2: #33281F;
+    --color-accent: #C9AE96; --color-accent-hover: #DCC5AF; --color-accent-ink: #1E1813; --color-accent-strong: #EAD7C3;
+    --color-pop-ink: #1E1813;
+    --color-mauve-strong: #C092AD;
+    --color-focus: #C092AD;
+    --color-error: oklch(72% 0.15 27); --color-success: oklch(74% 0.12 150);
     --shadow-card: 0 20px 40px rgb(0 0 0 / 0.4);
   }
 }
