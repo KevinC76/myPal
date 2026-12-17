@@ -190,6 +190,26 @@ try {
     await page.waitForTimeout(600)
     expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages changed')
   })
+  await step('shell: Settings is the last sidebar item, at the bottom', async () => {
+    await page.goto(`${BASE}/#/mistakes`)
+    const link = page.locator('.side a[href="#/settings"]')
+    await page.locator('.side a').last().waitFor()
+    expect(await link.count() === 1, `${await link.count()} Settings links in the sidebar`)
+    expect(await page.locator('.side a').last().getAttribute('href') === '#/settings', 'Settings is not the last sidebar link')
+    const gap = await page.evaluate(() => document.querySelector('.side').getBoundingClientRect().bottom - document.querySelector('.side a[href="#/settings"]').getBoundingClientRect().bottom)
+    expect(gap <= 25, `Settings sits ${gap}px above the sidebar's bottom`)
+    expect(await page.locator('.topbar .icon-btn').count() === 0, 'gear still in the top bar')
+    expect(await page.locator('.topbar .tag').isVisible() && await page.locator('.topbar .tag').getAttribute('href') === '#/settings', 'status tag missing or not linking to Settings')
+    await page.setViewportSize({ width: 800, height: 800 })
+    const last = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('.side a')].map((a) => a.getBoundingClientRect())
+      return r.at(-1).left >= Math.max(...r.slice(0, -1).map((x) => x.right)) && Math.abs(r.at(-1).top - r[1].top) < 2
+    })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    expect(last, 'Settings is not the last item of the narrow bar')
+    await page.goto(`${BASE}/#/settings`)
+    expect(await link.getAttribute('aria-current') === 'page', 'Settings link not current on #/settings')
+  })
   await step('brand: all text >= 4.5:1, focus ring >= 3:1, light and dark', async () => {
     const tokens = readFileSync(join(ROOT, 'app/src/styles/tokens.css'), 'utf8')
     expect(await page.evaluate(() => ratio([0, 0, 0, 1], [255, 255, 255, 1]) === 21 && ratio([119, 119, 119, 1], [255, 255, 255, 1]) === 4.48), 'ratio self-check')
