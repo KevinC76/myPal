@@ -210,6 +210,24 @@ try {
     await page.goto(`${BASE}/#/settings`)
     expect(await link.getAttribute('aria-current') === 'page', 'Settings link not current on #/settings')
   })
+  await step('settings: one item per row', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    await page.locator('section.setting').first().waitFor()
+    const fails = await page.evaluate(() => [...document.querySelectorAll('section.setting')].flatMap((sec) => {
+      const sel = 'h2, dl > div, fieldset, label.field, label.check, button, label.btn'
+      // Leaves only: a fieldset of checkboxes is checked through its checkboxes.
+      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !el.querySelector(sel))
+      const out = []
+      items.forEach((el, i) => {
+        const prev = items[i - 1]
+        if (prev && el.getBoundingClientRect().top < prev.getBoundingClientRect().bottom - 1) out.push(`${sec.id || sec.getAttribute('aria-labelledby')}: "${el.textContent.trim().slice(0, 20)}" shares a row with "${prev.textContent.trim().slice(0, 20)}"`)
+      })
+      const w = sec.getBoundingClientRect().width
+      for (const f of sec.querySelectorAll('label.field input, label.field textarea')) if (f.getBoundingClientRect().width < w - 2) out.push(`${f.name} is ${Math.round(f.getBoundingClientRect().width)}px of ${Math.round(w)}px`)
+      return out
+    }))
+    expect(!fails.length, fails.join('; '))
+  })
   await step('brand: all text >= 4.5:1, focus ring >= 3:1, light and dark', async () => {
     const tokens = readFileSync(join(ROOT, 'app/src/styles/tokens.css'), 'utf8')
     expect(await page.evaluate(() => ratio([0, 0, 0, 1], [255, 255, 255, 1]) === 21 && ratio([119, 119, 119, 1], [255, 255, 255, 1]) === 4.48), 'ratio self-check')
