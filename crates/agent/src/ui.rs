@@ -201,10 +201,18 @@ fn logo() -> Option<Retained<NSImage>> {
     Some(img)
 }
 
-/// Better-word underline: `--color-mauve-strong` in app/src/styles/tokens.css (F9-AC6).
-const MAUVE_STRONG: u32 = 0x9A6A8C;
-/// Pal badge fill: `--color-pop` in app/src/styles/tokens.css (F9-AC6).
+// Overlay palette (F9-AC6): the light values of app/src/styles/tokens.css, in both system
+// appearances. `overlay_colours_match_tokens` checks each against that file.
+/// Chip fill: `--color-paper` (canvas).
+const CANVAS: u32 = 0xFBEBDA;
+/// Chip hairline: `--color-brown` (non-text only).
+const BROWN: u32 = 0x92745B;
+/// Chip word and badge count: `--color-ink` (dark brown; 11.2:1 on the canvas).
+const INK: u32 = 0x3B2E24;
+/// Pal badge fill: `--color-pop` (pink).
 const PINK: u32 = 0xF8BED7;
+/// Better-word underline: `--color-mauve-strong` (3.7:1 on the canvas).
+const MAUVE_STRONG: u32 = 0x9A6A8C;
 
 fn srgb(hex: u32) -> Retained<NSColor> {
     let c = |s: u32| ((hex >> s) & 0xff) as f64 / 255.0;
@@ -818,8 +826,8 @@ impl Agent {
         let red = NSColor::systemRedColor().colorWithAlphaComponent(0.85);
         let blue = NSColor::systemBlueColor().colorWithAlphaComponent(0.85);
         let mauve = srgb(MAUVE_STRONG);
-        // Chip colours from the app palette: ivory pill, hairline, near-black word.
-        let (ivory, rule, ink) = (srgb(0xF9F6EF), srgb(0xDDD6C8), srgb(0x1F1C18));
+        // Chip: canvas pill, brown hairline, dark brown word (F9-AC6).
+        let (canvas, brown, ink) = (srgb(CANVAS), srgb(BROWN), srgb(INK));
         let pink = srgb(PINK);
         self.chips.clear();
         // The pal badge: logo and count at the field's top-right corner (F1-AC13).
@@ -886,8 +894,8 @@ impl Agent {
             pill.setTitlePosition(NSTitlePosition::NoTitle);
             pill.setCornerRadius(h / 2.0);
             pill.setBorderWidth(1.0);
-            pill.setBorderColor(&rule);
-            pill.setFillColor(&ivory);
+            pill.setBorderColor(&brown);
+            pill.setFillColor(&canvas);
             view.addSubview(&pill);
             if let Some(logo) = &self.logo {
                 let iv = NSImageView::imageViewWithImage(logo, self.mtm);
@@ -1312,5 +1320,26 @@ mod tests {
             mark(4, at(span("gone", "went", "grammar"), "nice")), // its text changed
         ];
         assert_eq!(reading_order(&marks, &value), [3, 2, 1]);
+    }
+
+    #[test]
+    fn overlay_colours_match_tokens() {
+        // The light `:root` block: the overlay looks the same in both system appearances (F9-AC6).
+        let css = include_str!("../../../app/src/styles/tokens.css");
+        let light = &css[..css.find("@media").unwrap_or(css.len())];
+        let token = |name: &str| {
+            let at = light.find(&format!("{name}:")).unwrap_or_else(|| panic!("{name} missing from tokens.css"));
+            let hex = light[at..].split('#').nth(1).unwrap();
+            u32::from_str_radix(&hex[..6], 16).unwrap()
+        };
+        for (name, value) in [
+            ("--color-paper", CANVAS),
+            ("--color-brown", BROWN),
+            ("--color-ink", INK),
+            ("--color-pop", PINK),
+            ("--color-mauve-strong", MAUVE_STRONG),
+        ] {
+            assert_eq!(token(name), value, "{name}: overlay #{value:06X}, tokens.css #{:06X}", token(name));
+        }
     }
 }
