@@ -5,7 +5,7 @@
 //   npm --prefix app run build && node tests/ui-e2e.mjs      (needs Google Chrome, `make build`)
 import { chromium } from '../app/node_modules/playwright-core/index.mjs'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +33,7 @@ const cfg0 = await api('/config')
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+await page.addInitScript(pageHelpers)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -41,6 +42,29 @@ async function step(name, fn) {
   try { await fn(); passed++; console.log(`PASS  ${name}`) } catch (e) { failed++; console.log(`FAIL  ${name}: ${e.message.split('\n')[0]}`) }
 }
 const expect = (ok, msg) => { if (!ok) throw new Error(msg) }
+const srcFiles = (dir) => readdirSync(dir, { recursive: true }).filter((f) => /\.(vue|css)$/.test(f)).map((f) => join(dir, f))
+
+// In the page: colours through a canvas (computed styles may be rgb() or oklch()), WCAG ratios.
+function pageHelpers() {
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  window.rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#0000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255] }
+  const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])).concat(1)
+  const lum = (c) => c.slice(0, 3).map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0)
+  window.ratio = (fg, bg) => { const a = lum(over(fg, bg)), b = lum(bg); return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100 }
+  // The opaque colour behind el: its own and its ancestors' backgrounds, composed down to the first opaque one.
+  window.backdrop = (el) => {
+    const layers = []
+    for (let e = el; e; e = e.parentElement) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3]) layers.push(c); if (c[3] === 1) break }
+    return layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1])
+  }
+  // Every visible element with its own text, below 4.5:1; disabled controls are exempt (WCAG 1.4.3).
+  window.contrastFailures = () => [...document.querySelectorAll('body *')].filter((el) => {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) return false
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el)
+    return r.width > 1 && r.height > 1 && cs.visibility === 'visible' && !el.closest(':disabled, [aria-disabled="true"]')
+  }).map((el) => ({ el, r: ratio(rgba(getComputedStyle(el).color), backdrop(el)) })).filter((x) => x.r < 4.5)
+    .map(({ el, r }) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} "${el.textContent.trim().slice(0, 24)}": ${r}`)
+}
 
 try {
   await step('mistakes: ledger loads', async () => {
@@ -165,6 +189,111 @@ try {
     await page.locator('input[name="languages"]').press('Enter')
     await page.waitForTimeout(600)
     expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages changed')
+  })
+  await step('shell: Settings is the last sidebar item, at the bottom', async () => {
+    await page.goto(`${BASE}/#/mistakes`)
+    const link = page.locator('.side a[href="#/settings"]')
+    await page.locator('.side a').last().waitFor()
+    expect(await link.count() === 1, `${await link.count()} Settings links in the sidebar`)
+    expect(await page.locator('.side a').last().getAttribute('href') === '#/settings', 'Settings is not the last sidebar link')
+    const gap = await page.evaluate(() => document.querySelector('.side').getBoundingClientRect().bottom - document.querySelector('.side a[href="#/settings"]').getBoundingClientRect().bottom)
+    expect(gap <= 25, `Settings sits ${gap}px above the sidebar's bottom`)
+    expect(await page.locator('.topbar .icon-btn').count() === 0, 'gear still in the top bar')
+    expect(await page.locator('.topbar .tag').isVisible() && await page.locator('.topbar .tag').getAttribute('href') === '#/settings', 'status tag missing or not linking to Settings')
+    await page.setViewportSize({ width: 800, height: 800 })
+    const last = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('.side a')].map((a) => a.getBoundingClientRect())
+      // Last in the row and right after Goals, not pushed to the far end where it would read as the old gear.
+      return r.at(-1).left >= Math.max(...r.slice(0, -1).map((x) => x.right)) && r.at(-1).left - r.at(-2).right <= 24 && Math.abs(r.at(-1).top - r[1].top) < 2
+    })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    expect(last, 'Settings is not the last item of the narrow bar, right after Goals')
+    await page.goto(`${BASE}/#/settings`)
+    expect(await link.getAttribute('aria-current') === 'page', 'Settings link not current on #/settings')
+  })
+  await step('settings: stronger words toggle persists', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    await page.locator('section.setting').first().waitFor()
+    const box = page.locator('input[name="suggest_words"]')
+    expect(await box.count() === 1, 'no suggest_words checkbox')
+    expect('suggest_words' in cfg0, 'backend has no suggest_words')
+    await box.setChecked(false)
+    await page.waitForTimeout(600)
+    await page.reload()
+    await box.waitFor()
+    expect(!(await box.isChecked()), 'unchecked box came back checked')
+    expect((await api('/config')).suggest_words === false, 'not saved')
+    await box.setChecked(cfg0.suggest_words)
+    await page.waitForTimeout(600)
+    expect((await api('/config')).suggest_words === cfg0.suggest_words, 'not restored')
+  })
+  await step('settings: one item per row', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    await page.locator('section.setting').first().waitFor()
+    const fails = await page.evaluate(() => [...document.querySelectorAll('section.setting')].flatMap((sec) => {
+      const sel = 'h2, dl > div, fieldset, label.field, label.check, button, label.btn, p, .tag'
+      // A fieldset of checkboxes is checked through its checkboxes; a tag inside its sentence counts as sharing its row.
+      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !(el.matches('fieldset') && el.querySelector(sel)))
+      const out = []
+      items.forEach((el, i) => {
+        const prev = items[i - 1]
+        if (prev && el.getBoundingClientRect().top < prev.getBoundingClientRect().bottom - 1) out.push(`${sec.id || sec.getAttribute('aria-labelledby')}: "${el.textContent.trim().slice(0, 20)}" shares a row with "${prev.textContent.trim().slice(0, 20)}"`)
+      })
+      const w = sec.getBoundingClientRect().width
+      for (const f of sec.querySelectorAll('label.field input, label.field textarea')) if (f.getBoundingClientRect().width < w - 2) out.push(`${f.name} is ${Math.round(f.getBoundingClientRect().width)}px of ${Math.round(w)}px`)
+      return out
+    }))
+    expect(!fails.length, fails.join('; '))
+  })
+  await step('settings: theme picks persist and apply', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    await page.locator('#th-mypal').waitFor({ state: 'attached' })
+    const was = await page.evaluate(() => localStorage.getItem('mypal-theme'))
+    const paper = { mypal: [251, 235, 218], light: [250, 250, 250], dark: [26, 26, 26] }
+    try {
+      for (const t of ['light', 'dark', 'mypal']) {
+        await page.locator(`label[for="th-${t}"]`).click()
+        await page.reload()
+        await page.locator(`#th-${t}`).waitFor({ state: 'attached' })
+        expect(await page.locator(`#th-${t}`).isChecked(), `${t} not picked after reload`)
+        const got = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme ?? 'mypal', paper: rgba(getComputedStyle(document.body).backgroundColor).slice(0, 3) }))
+        expect(got.theme === t && JSON.stringify(got.paper) === JSON.stringify(paper[t]), `${t} not applied: ${JSON.stringify(got)}`)
+      }
+    } finally {
+      await page.evaluate((w) => w === null ? localStorage.removeItem('mypal-theme') : localStorage.setItem('mypal-theme', w), was)
+    }
+  })
+  await step('brand: all text >= 4.5:1, focus ring >= 3:1, in each theme', async () => {
+    const tokens = readFileSync(join(ROOT, 'app/src/styles/tokens.css'), 'utf8')
+    expect(await page.evaluate(() => ratio([0, 0, 0, 1], [255, 255, 255, 1]) === 21 && ratio([119, 119, 119, 1], [255, 255, 255, 1]) === 4.48), 'ratio self-check')
+    const fails = ['#FBEBDA', '#F8BED7', '#C092AD', '#92745B'].filter((a) => !tokens.includes(a)).map((a) => `anchor ${a} missing from tokens.css`)
+    for (const f of srcFiles(join(ROOT, 'app/src')).filter((f) => !f.endsWith('tokens.css'))) {
+      if (/#[0-9a-f]{3,8}\b|rgba?\(|oklch\(|hsla?\(/i.test(readFileSync(f, 'utf8').replace(/href="#\/[^"]*"/g, ''))) fails.push(`colour literal in ${f}`)
+    }
+    // The theme attribute as main.ts sets it; hash navigation keeps the document, so set it after each goto anyway.
+    const use = (t) => page.evaluate((t) => { if (t === 'mypal') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t }, t)
+    for (const theme of ['mypal', 'light', 'dark']) {
+      for (const view of ['mistakes', 'translate', 'improve', 'goals', 'settings']) {
+        await page.goto(`${BASE}/#/${view}`)
+        await use(theme)
+        await page.locator('main.screen > *').first().waitFor()
+        await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
+        await page.waitForTimeout(300)
+        for (const f of await page.evaluate(() => contrastFailures())) fails.push(`${theme} ${view} ${f}`)
+      }
+      await page.goto(`${BASE}/#/mistakes`)
+      await use(theme)
+      await page.locator('.nav a').first().waitFor()
+      await page.focus('.wordmark')
+      await page.keyboard.press('Tab')
+      const ring = await page.evaluate(() => {
+        const a = document.activeElement, side = document.querySelector('.side')
+        return a.matches('.nav a') && ratio(rgba(getComputedStyle(a).outlineColor), backdrop(side))
+      }).catch(() => 0)
+      if (!(ring >= 3)) fails.push(`${theme} focus ring on the sidebar: ${ring}`)
+    }
+    await use('mypal')
+    expect(!fails.length, fails.join('; '))
   })
   await step('no page errors', async () => expect(!errors.length, errors.join(' | ')))
 } finally {

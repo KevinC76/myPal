@@ -23,7 +23,7 @@ export interface Drill { id: string; goal_id: string; pattern_id: string; kind: 
 export interface DrillResult { correct: boolean; expected: string; feedback: string; next_review_days: number }
 export interface Progress { pattern_id: string; description: string; drills_passed: number; drills_total: number; due_in_days: number; recent: number; previous: number; improved: boolean }
 export interface Status { mode: string; chirondb: { ok: boolean; version?: string; error?: string; fix?: string }; meridian: { ok: boolean; error?: string; fix?: string }; meridian_key: boolean; demo_mode: boolean; embed_dim: number; counts: Record<string, number>; queued: number; paused: boolean }
-export interface Config { tab_accepts: boolean; suggest_sentences: boolean; mode: string; meridian_url: string; chirondb_url: string; chat_model: string; embed_model: string; embed_dim: number; demo_mode: boolean; languages: string[]; categories: string[]; denylist: string[]; debounce_ms: number; paused: boolean; pattern_threshold: number }
+export interface Config { tab_accepts: boolean; suggest_sentences: boolean; suggest_words: boolean; mode: string; meridian_url: string; chirondb_url: string; chat_model: string; embed_model: string; embed_dim: number; demo_mode: boolean; languages: string[]; categories: string[]; denylist: string[]; debounce_ms: number; paused: boolean; pattern_threshold: number }
 
 /** Translation targets (the core's LANGS), English and Indonesian first, then by name. */
 export const LANGUAGES: [string, string][] = [

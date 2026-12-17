@@ -53,6 +53,8 @@ if i=$(wait_marks have); then
   ok "mistake underlined (have -> has)"
   rect=$(get /api/agent | field "d['marks'][$i]['rect']")
   [ "$rect" != "None" ] && ok "underline has screen bounds ($rect)" || bad "underline has screen bounds" "none"
+  b=$(get /api/agent | field "(d.get('badge') or {}).get('count') == len(d['marks'])")
+  [ "$b" = "True" ] && ok "pal badge counts the suggestions (F1-AC13)" || bad "pal badge counts the suggestions" "$(get /api/agent | field "d.get('badge')")"
   act "{\"action\":\"open\",\"index\":$i}"; sleep 0.6
   [ "$(get /api/agent | field 'd["card_open"]')" = "True" ] && ok "card opens" || bad "card opens" "closed"
   act '{"action":"accept"}'; sleep 1

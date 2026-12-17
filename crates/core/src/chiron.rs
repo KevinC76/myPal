@@ -2,6 +2,7 @@
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 pub struct Chiron {
     base: String,
@@ -132,6 +133,16 @@ impl Chiron {
             Err(e) if e.to_string().contains("already_exists") => Ok(()),
             r => r.map(|_| ()),
         }
+    }
+
+    /// Every collection's vector size by name (`GET /v1/collections`).
+    pub async fn collection_dims(&self) -> Result<HashMap<String, usize>> {
+        let v = self.call(reqwest::Method::GET, "/v1/collections", None).await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| Some((c["name"].as_str()?.to_string(), c["vector_dim"].as_u64()? as usize)))
+            .collect())
     }
 
     pub async fn drop_collection(&self, name: &str) -> Result<()> {

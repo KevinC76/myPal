@@ -8,14 +8,18 @@ Environment (already running):
 - A headless agent serves the local API on http://127.0.0.1:7420. Every /api call needs the header
   `x-mypal-token: <contents of "$MYPAL_HOME/api-token">`. Routes: GET /api/status, /api/agent,
   /api/mistakes, /api/patterns, /api/patterns/{id}/examples, /api/goals, /api/goals/{id}/progress,
-  /api/config, /api/export; POST /api/check {text}, /api/record {span,app,outcome},
+  /api/config, /api/export; POST /api/check {text}, /api/suggest {text}, /api/words {text},
+  /api/record {span,app,outcome},
   /api/patterns/{id}/suppress {on}, /api/improve {text,tone}, /api/translate {text,to,formality},
   /api/alternatives {phrase,translation,to}, /api/goals {text,lang,target_date},
   /api/goals/{id}/drills {n}, /api/drills/{id}/answer {response}, /api/delete {kind,...},
   /api/import <export json>; PUT /api/config {setting: value}.
 - `scripts/smoke.sh` tests the stack; `scripts/agent-e2e.sh` tests the background agent in TextEdit
-  (underline, card, Accept, Dismiss, Improve) through Accessibility.
-- The LLM is a small local model, so wording varies; judge behaviour, not exact text.
+  (underline, pal badge, card, Accept, Dismiss, Improve) and `node tests/browser-e2e.mjs` in Google
+  Chrome, both through Accessibility. Without the Accessibility permission they cannot run: report
+  their criteria as not exercised, never as PASS.
+- The LLM sits behind Meridian (a small local model, or Gemini when `GEMINI_API_KEY` is set; say
+  which in the report), so wording varies; judge behaviour, not exact text.
 
 Features and what to verify (acceptance criteria from docs/requirements.md):
 - F8 stack: smoke test passes; `mypal init` is idempotent; `mypal status` shows both services ok,
@@ -32,6 +36,41 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
 - F1 sentence suggestions: `mypal suggest` on a wordy sentence of 8+ words returns a shorter
   sentence with the same meaning and language (English and Indonesian), and on a clear sentence
   returns null; `POST /api/suggest` agrees with the CLI.
+- F1 pal badge (F1-AC13), in the browser and agent e2e runs: `GET /api/agent` has `badge`
+  (`{count, rect}` while the focused field has suggestions, null at 0) and `card_list` (chip texts
+  of the listed suggestions while the list is open); `POST /api/agent/act {"action":"badge"}` opens
+  the list and `{"action":"pick","index":i}` accepts entry i. `node tests/browser-e2e.mjs` covers the
+  count, the place at the textarea's top right, the list, a pick, focus kept, a window move,
+  scrolling, hidden at 0 and hidden when focus leaves the field; better-word marks there must not
+  be stored (`mypal mistakes --limit 1` unchanged), and with `suggest_words` off no word mark
+  appears (the test restores the setting).
+- F1 better words (F1-AC12): `mypal words "The new office is very big."` returns
+  `{"words": [...]}` with spans of category `word` whose offset/length (UTF-16) point at `original`,
+  at most 3 per sentence, none overlapping a mistake span from `mypal check` on the same text, and
+  a stronger word in the same language with a one-line why (also on an Indonesian sentence);
+  `mypal words ""` returns `{"words": []}`; `POST /api/words {text}` agrees with the CLI;
+  `mypal words` records nothing (`mypal mistakes --limit 1` is unchanged). `suggest_words` is on
+  by default and `mypal config set suggest_words false` persists (restore it after).
+- F8 embedding size change (F8-AC10). Never against the ChironDB on 7401. Start a throwaway one:
+  `docker run -d --name mypal-qa-chirondb -p 127.0.0.1:7403:7401 -e CHIRONDB_ALLOW_INSECURE_NON_LOOPBACK=true kevinchiputra/chirondb:0.7.5`,
+  and use a new `MYPAL_HOME=$(mktemp -d)` with `mypal config set chirondb_url http://127.0.0.1:7403`
+  for every command of this item. (a) Empty store: `mypal init`; recreate `mypal_patterns` at size 3
+  (`DELETE http://127.0.0.1:7403/v1/collections/mypal_patterns`, then `POST /v1/collections`
+  `{"name":"mypal_patterns","vector_dim":3,"metric":"cosine","shards":1,"replicas":1}`); `mypal init`
+  succeeds and `GET /v1/collections` shows both collections back at the real size. (b) With data: `mypal check "She go home." --record accepted`, then
+  `mypal config set embed_dim 3` and `mypal init`: it exits non-zero, names both sizes and prints the
+  recovery commands; the collections, `mypal export` and the config are unchanged. Run the printed
+  commands (with `embed_dim` still 3): they all succeed and `mypal mistakes` lists the mistake.
+  (c) A new `MYPAL_HOME` (embed_dim 0) against that store with one collection recreated at size 3
+  is refused the same way. Remove the container and its home after.
+- F9 brand v2 and layout: `node tests/ui-e2e.mjs` steps "brand" (every text at least 4.5:1 in light
+  and dark, focus ring at least 3:1, the four anchors `#FBEBDA #F8BED7 #C092AD #92745B` in
+  `app/src/styles/tokens.css`, no colour literal elsewhere in `app/src`), "shell" (Settings is the
+  last sidebar item at the bottom, last in the narrow bar, no gear, the status tag links to
+  Settings) and the Settings steps (one item per row, the stronger-words toggle persists) pass.
+  F9-AC6: `cargo test overlay_colours_match_tokens` passes; the overlay's look on screen (canvas chip,
+  pink badge, mauve better-word underline, red and blue unchanged) needs a screenshot from the
+  browser or agent e2e run, else report it as not exercised.
 - F2 memory: `mypal check --record accepted` stores mistakes; `mypal mistakes` shows them with
   lang, category, sentence, outcome and a pattern id; similar mistakes share a pattern.
 - F2 offline: set chirondb_url to an unused port with `mypal config set`, record a mistake (it is

@@ -3,6 +3,14 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+/// How long to wait before retry `attempt` (0-based) after an answer with `status`, or None to stop.
+/// A provider hiccup shows as a 5xx from Meridian (503 from the router when the provider is busy,
+/// 500 from embeddings), a rate limit as 429 (Gemini's free tier): up to 3 retries, 1 s, 2 s, 4 s.
+/// Any other status is final.
+fn retry_delay(status: u16, attempt: u32) -> Option<std::time::Duration> {
+    (attempt < 3 && (status == 429 || (500..600).contains(&status))).then(|| std::time::Duration::from_secs(1 << attempt))
+}
+
 pub struct Meridian {
     base: String,
     key: Option<String>,
@@ -45,16 +53,17 @@ impl Meridian {
             (None, Some(k)) => req.header("x-api-key", k),
             (None, None) => bail!("no Meridian API key: run `mypal init`"),
         };
-        let retry = req.try_clone();
-        let mut res = req.timeout(std::time::Duration::from_secs(120)).send().await?;
-        // A provider hiccup shows as a 5xx from Meridian (503 from the router, 500 from embeddings);
-        // one retry covers it.
-        if res.status().is_server_error() {
-            if let Some(r) = retry {
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                res = r.timeout(std::time::Duration::from_secs(120)).send().await?;
+        let mut attempt = 0;
+        let res = loop {
+            let res = req.try_clone().context("Meridian request cannot be resent")?.timeout(std::time::Duration::from_secs(120)).send().await?;
+            match retry_delay(res.status().as_u16(), attempt) {
+                Some(wait) => {
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                }
+                None => break res,
             }
-        }
+        };
         let status = res.status();
         let text = res.text().await?;
         if !status.is_success() {
@@ -124,5 +133,22 @@ impl Meridian {
             bail!("Meridian {path}: HTTP {status}: {}", &text[..text.len().min(300)]);
         }
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn retries_busy_and_failing_providers_with_backoff() {
+        for status in [429, 500, 503] {
+            let waits: Vec<_> = (0..4).map(|a| retry_delay(status, a)).collect();
+            assert_eq!(waits, [Some(Duration::from_secs(1)), Some(Duration::from_secs(2)), Some(Duration::from_secs(4)), None], "{status}");
+        }
+        for status in [200, 400, 401, 404, 422] {
+            assert_eq!(retry_delay(status, 0), None, "{status} fails fast or succeeds");
+        }
     }
 }

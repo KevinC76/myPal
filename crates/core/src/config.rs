@@ -28,6 +28,8 @@ pub struct Config {
     pub tab_accepts: bool,
     /// After a sentence passes the check, suggest a clearer, more effective version of it.
     pub suggest_sentences: bool,
+    /// After the check, suggest stronger words for correct but weak ones (F1-AC12).
+    pub suggest_words: bool,
     /// Rule similarity from which the model is asked whether a mistake joins a pattern (0.82+ joins directly).
     pub pattern_threshold: f32,
 }
@@ -62,6 +64,7 @@ impl Default for Config {
             paused: false,
             tab_accepts: true,
             suggest_sentences: true,
+            suggest_words: true,
             pattern_threshold: 0.70,
         }
     }
@@ -107,5 +110,17 @@ impl Config {
         v[key] = new;
         *self = serde_json::from_value(v)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn suggest_words_defaults_on_and_is_settable() {
+        let old: super::Config = serde_json::from_str(r#"{"debounce_ms": 500}"#).unwrap();
+        assert!(old.suggest_words);
+        let mut c = super::Config::default();
+        c.set("suggest_words", "false").unwrap();
+        assert!(!c.suggest_words);
     }
 }

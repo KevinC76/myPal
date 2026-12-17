@@ -51,6 +51,15 @@ async function setup() {
   finally { setting.value = false }
 }
 
+// Appearance (F9-AC7): this window only, kept in localStorage; main.ts applies it before mount.
+const theme = ref(document.documentElement.dataset.theme ?? 'mypal')
+function setTheme(t: string) {
+  theme.value = t
+  localStorage.setItem('mypal-theme', t)
+  if (t === 'mypal') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = t
+}
+
 // Data
 async function exportData() {
   const data = await api('/export')
@@ -100,12 +109,12 @@ async function deleteAll() {
       <section class="setting" aria-labelledby="s-conn">
         <h2 id="s-conn" class="label">Connection</h2>
         <dl class="facts">
-          <dt>ChironDB</dt>
-          <dd>{{ status?.chirondb.ok ? `running, version ${status.chirondb.version}` : (status?.chirondb.fix ? `down. Run ${status.chirondb.fix}` : 'unknown') }}</dd>
-          <dt>Meridian</dt>
-          <dd>{{ status?.meridian.ok ? (status.meridian_key ? 'running, key in Keychain' : 'running, not set up') : (status?.meridian.fix ? `down. Run ${status.meridian.fix}` : 'unknown') }}</dd>
-          <dt>Offline queue</dt>
-          <dd class="num">{{ status?.queued ?? 0 }} waiting</dd>
+          <div><dt>ChironDB</dt>
+          <dd>{{ status?.chirondb.ok ? `running, version ${status.chirondb.version}` : (status?.chirondb.fix ? `down. Run ${status.chirondb.fix}` : 'unknown') }}</dd></div>
+          <div><dt>Meridian</dt>
+          <dd>{{ status?.meridian.ok ? (status.meridian_key ? 'running, key in Keychain' : 'running, not set up') : (status?.meridian.fix ? `down. Run ${status.meridian.fix}` : 'unknown') }}</dd></div>
+          <div><dt>Offline queue</dt>
+          <dd class="num">{{ status?.queued ?? 0 }} waiting</dd></div>
         </dl>
         <fieldset class="seg">
           <legend>Where the stack runs</legend>
@@ -114,26 +123,31 @@ async function deleteAll() {
           <input id="m-r" type="radio" name="mode" value="remote" :checked="cfg.mode === 'remote'" @change="save({ mode: 'remote' }, 'Switched to another host')" />
           <label for="m-r">Another host</label>
         </fieldset>
+        <p class="muted small">Switching hosts keeps your data where it is. Export here, then import on the other host.</p>
         <form class="form" @submit.prevent="save({ meridian_url: cfg.meridian_url, chirondb_url: cfg.chirondb_url }, 'Endpoints saved')">
-          <div class="form__row">
-            <label class="field grow"><span>Meridian</span><input v-model="cfg.meridian_url" name="meridian_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
-            <label class="field grow"><span>ChironDB</span><input v-model="cfg.chirondb_url" name="chirondb_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
-          </div>
+          <label class="field"><span>Meridian</span><input v-model="cfg.meridian_url" name="meridian_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
+          <label class="field"><span>ChironDB</span><input v-model="cfg.chirondb_url" name="chirondb_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
           <div class="actions">
             <button v-if="cfg.mode === 'remote'" type="submit" class="btn btn--quiet">Save endpoints</button>
             <button type="button" class="btn" :disabled="setting" :aria-busy="setting" @click="setup">{{ setting ? 'Connecting' : status?.meridian_key ? 'Check connection' : 'Set up myPal' }}</button>
           </div>
           <p class="helper small" role="status">{{ setupResult }}</p>
-          <p class="muted small">Switching hosts keeps your data where it is. Export here, then import on the other host.</p>
         </form>
       </section>
 
       <section class="setting" aria-labelledby="s-ax">
         <h2 id="s-ax" class="label">Reading what you type</h2>
-        <p v-if="agent?.headless" class="small"><span class="tag tag--out">off</span> The agent is running without its menu-bar part (headless), so it does not read other apps. Start it normally to check as you write.</p>
-        <p v-else-if="agent?.trusted" class="small"><span class="tag tag--in">allowed</span> myPal can read the text field you are typing in. Password fields and the apps below are never read.</p>
+        <template v-if="agent?.headless">
+          <span class="tag tag--out">off</span>
+          <p class="small">The agent is running without its menu-bar part (headless), so it does not read other apps. Start it normally to check as you write.</p>
+        </template>
+        <template v-else-if="agent?.trusted">
+          <span class="tag tag--in">allowed</span>
+          <p class="small">myPal can read the text field you are typing in. Password fields and the apps below are never read.</p>
+        </template>
         <div v-else class="stack-s">
-          <p class="small"><span class="tag tag--out">not allowed yet</span> To check your writing in other apps, myPal needs Accessibility access.</p>
+          <span class="tag tag--out">not allowed yet</span>
+          <p class="small">To check your writing in other apps, myPal needs Accessibility access.</p>
           <ol class="steps small">
             <li>Open System Settings, then Privacy and Security, then Accessibility.</li>
             <li>Turn on myPal (add it with the plus button if it is not listed).</li>
@@ -161,11 +175,15 @@ async function deleteAll() {
           <span>Suggest a clearer version of sentences that have no mistakes</span>
         </label>
         <label class="check">
+          <input type="checkbox" name="suggest_words" :checked="cfg.suggest_words" @change="save({ suggest_words: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
+          <span>Suggest stronger words for correct but weak ones</span>
+        </label>
+        <label class="check">
           <input type="checkbox" name="tab_accepts" :checked="cfg.tab_accepts" @change="save({ tab_accepts: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
           <span>Tab accepts the suggestion next to the cursor</span>
         </label>
-        <form class="form__row" @submit.prevent="save({ languages: languages, debounce_ms: String(cfg.debounce_ms) }, 'Saved')">
-          <label class="field grow"><span>Languages you write in</span><input v-model="languages" name="languages" autocomplete="off" placeholder="en, id" /></label>
+        <form class="form" @submit.prevent="save({ languages: languages, debounce_ms: String(cfg.debounce_ms) }, 'Saved')">
+          <label class="field"><span>Languages you write in</span><input v-model="languages" name="languages" autocomplete="off" placeholder="en, id" /></label>
           <label class="field"><span>Pause before checking (ms)</span><input v-model.number="cfg.debounce_ms" name="debounce" type="number" min="200" max="5000" step="100" inputmode="numeric" /></label>
           <button type="submit" class="btn btn--quiet">Save</button>
         </form>
@@ -179,6 +197,17 @@ async function deleteAll() {
         </form>
       </section>
 
+      <section class="setting" aria-labelledby="s-look">
+        <h2 id="s-look" class="label">Appearance</h2>
+        <fieldset class="seg">
+          <legend>Theme</legend>
+          <template v-for="[key, name] in [['mypal', 'myPal'], ['light', 'Light'], ['dark', 'Dark']]" :key="key">
+            <input :id="`th-${key}`" type="radio" name="theme" :value="key" :checked="theme === key" @change="setTheme(key)" />
+            <label :for="`th-${key}`">{{ name }}</label>
+          </template>
+        </fieldset>
+      </section>
+
       <section class="setting" aria-labelledby="s-data">
         <h2 id="s-data" class="label">Your data</h2>
         <div class="actions">
@@ -186,7 +215,7 @@ async function deleteAll() {
           <label class="btn btn--quiet file">Import an export<input type="file" name="import" accept="application/json" @change="importData" /></label>
         </div>
         <p class="helper small" role="status">{{ importMsg }}</p>
-        <form class="form__row" @submit.prevent="deleteRange">
+        <form class="form" @submit.prevent="deleteRange">
           <label class="field"><span>From</span><input v-model="range.from" name="from" type="date" required /></label>
           <label class="field"><span>To</span><input v-model="range.to" name="to" type="date" required /></label>
           <button type="submit" class="btn btn--quiet">Delete this range</button>

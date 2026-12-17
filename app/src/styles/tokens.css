@@ -5,17 +5,22 @@
   --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
-  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
+  --color-error: oklch(48% 0.19 27); --color-success: oklch(45% 0.12 150);
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  /* myPal palette, first iteration: the logo's ivory is the main colour; near-black ink carries text and the
-     primary action (no brown); the logo's honey tints state tags only. */
-  --color-paper: #F9F6EF; --color-paper-2: #F2EEE4; --color-paper-3: #E9E3D6;
-  --color-ink: #1F1C18; --color-ink-2: #45403A; --color-muted: #6B655C;
-  --color-rule: #DDD6C8; --color-rule-2: #ECE6DA;
-  --color-accent: #1F1C18; --color-accent-hover: #3A352F; --color-accent-ink: #F9F6EF; --color-accent-strong: #45403A;
-  --color-pop: #DDB98E; --color-pop-soft: #F1E4CF; --color-pop-ink: #1F1C18;
-  --color-focus: #1F1C18;
+  /* myPal palette, second iteration (2026-12-17, F9): four anchors, canvas #FBEBDA, pink #F8BED7,
+     mauve #C092AD, brown #92745B; every other colour is a shade of one of them. The brown family
+     carries text and the primary action, pink marks pal and highlight tags, mauve the better-word
+     state and the focus ring. Values pinned by docs/plans/2026-12-17-demo-pal.md (the agent's overlay
+     test reads them); surfaces and rules are shades of the canvas. */
+  --color-paper: #FBEBDA; --color-paper-2: #F4E0CB; --color-paper-3: #EBD3BA;
+  --color-ink: #3B2E24; --color-ink-2: #523F31; --color-muted: #6E5442;
+  --color-brown: #92745B;
+  --color-rule: #DCC3AA; --color-rule-2: #EBD8C4;
+  --color-accent: #6E5442; --color-accent-hover: #5A4435; --color-accent-ink: #FBEBDA; --color-accent-strong: #523F31;
+  --color-pop: #F8BED7; --color-pop-soft: #F8BED7; --color-pop-ink: #3B2E24;
+  --color-mauve: #C092AD; --color-mauve-strong: #9A6A8C;
+  --color-focus: #8A5C7D;
   --font-display: "Epilogue", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "IBM Plex Mono", ui-monospace, monospace;
   --radius-card: 12px; --radius-pill: 999px; --rule-hair: 1px;
@@ -23,16 +28,31 @@
   --tracking-display: -0.04em; --display-weight: 700;
 }
 
-/* Dark: warm near-black canvas; ivory is the type and the primary action. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --color-paper: #171613; --color-paper-2: #201E1A; --color-paper-3: #2B2823;
-    --color-ink: #F9F6EF; --color-ink-2: #E6E0D3; --color-muted: #A9A297;
-    --color-rule: #3A3630; --color-rule-2: #2B2823;
-    --color-accent: #F9F6EF; --color-accent-hover: #E9E3D6; --color-accent-ink: #171613; --color-accent-strong: #E6E0D3;
-    --color-pop-soft: #3A3123; --color-pop-ink: #F1E4CF;
-    --color-focus: #F9F6EF;
-    --shadow-card: 0 20px 40px rgb(0 0 0 / 0.4);
-  }
+/* Themes (F9-AC7): `:root` is myPal, the default (and what the agent's overlay test reads, so it stays
+   first). Light and Dark are neutral greys with no brand colour, set on <html data-theme> by main.ts
+   from localStorage before the app mounts. Same roles as myPal; pop marks the current location. */
+[data-theme="light"] {
+  color-scheme: light;
+  --color-paper: #FAFAFA; --color-paper-2: #F1F1F1; --color-paper-3: #E6E6E6;
+  --color-ink: #1C1C1C; --color-ink-2: #3B3B3B; --color-muted: #5C5C5C;
+  --color-brown: #8A8A8A;
+  --color-rule: #DADADA; --color-rule-2: #E6E6E6;
+  --color-accent: #1C1C1C; --color-accent-hover: #3B3B3B; --color-accent-ink: #FAFAFA; --color-accent-strong: #3B3B3B;
+  --color-pop: #D6D6D6; --color-pop-soft: #D6D6D6; --color-pop-ink: #1C1C1C;
+  --color-mauve: #A3A3A3; --color-mauve-strong: #6B6B6B;
+  --color-focus: #3B3B3B;
+  --color-error: oklch(48% 0.19 27); --color-success: oklch(45% 0.12 150);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: #1A1A1A; --color-paper-2: #222222; --color-paper-3: #2D2D2D;
+  --color-ink: #EDEDED; --color-ink-2: #D2D2D2; --color-muted: #A6A6A6;
+  --color-brown: #7A7A7A;
+  --color-rule: #3A3A3A; --color-rule-2: #2D2D2D;
+  --color-accent: #EDEDED; --color-accent-hover: #D2D2D2; --color-accent-ink: #1A1A1A; --color-accent-strong: #D2D2D2;
+  --color-pop: #4A4A4A; --color-pop-soft: #4A4A4A; --color-pop-ink: #EDEDED;
+  --color-mauve: #8C8C8C; --color-mauve-strong: #A6A6A6;
+  --color-focus: #D2D2D2;
+  --color-error: oklch(72% 0.15 27); --color-success: oklch(74% 0.12 150);
+  --shadow-card: 0 20px 40px rgb(0 0 0 / 0.4);
 }

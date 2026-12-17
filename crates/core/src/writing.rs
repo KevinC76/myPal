@@ -1,7 +1,9 @@
 //! F4 improve and F5 translate.
-use crate::{check::{detect_among, detect_lang}, goals::normalize, llm::{clean, extract_json, list}, text, Pal, Span};
+use crate::{check::{detect_among, detect_lang, fix_one, ignore_key, parse_spans}, goals::normalize, llm::{clean, extract_json, list}, text, Pal, Span};
 use anyhow::{bail, Result};
 use serde::Serialize;
+use serde_json::json;
+use std::collections::{HashMap, HashSet};
 
 /// English name of an ISO 639-1 code for prompts (small models misread bare codes such as "id").
 pub fn lang_name(code: &str) -> &str {
@@ -210,6 +212,76 @@ impl Pal {
     }
 }
 
+const WORDS: &str = r#"You help a writer choose stronger words. Given a text, find words or short phrases that are correct but weak, vague or unnatural, and give one stronger word or phrase for each, with the same meaning and in the same language. Never report mistakes (spelling, grammar, punctuation): only correct wording that could be stronger. Never translate. At most 3, each the SHORTEST exact substring of the text.
+Reply with JSON only: {"language":"<code>","words":[{"original":"<exact substring>","better":"<stronger word>","why":"<one short reason>"}]}, or {"words":[]} when the wording is already strong.
+Example text: "The new office is very big."
+Reply: {"language":"en","words":[{"original":"very big","better":"huge","why":"One strong word instead of two weak ones."}]}
+Example text: "Film itu sangat bagus."
+Reply: {"language":"id","words":[{"original":"sangat bagus","better":"memukau","why":"Satu kata yang lebih kuat."}]}
+Example text: "The meeting starts at nine."
+Reply: {"words":[]}"#;
+
+/// Most better-word suggestions shown in one sentence (F1-AC12).
+pub const MAX_WORD_SUGGESTIONS: usize = 3;
+
+/// Letters and digits only, lowercased: a case or punctuation change is not a better word.
+fn letters(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Validate a better-words reply against the real text (category "word"). Located like mistakes
+/// (`parse_spans`); drops no-ops, ranges overlapping a mistake, repeats of a mistake's fix, and
+/// keeps at most [`MAX_WORD_SUGGESTIONS`] per sentence. `mistakes` are spans into the same `input`.
+pub fn word_spans(input: &str, reply: &str, hint: &str, ignored: &HashSet<String>, mistakes: &[Span]) -> Vec<Span> {
+    let Some(v) = extract_json(reply) else { return vec![] };
+    let words: Vec<_> = v["words"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|w| json!({"original": w["original"], "correction": w["better"], "category": "word_choice", "explanation": w["why"]}))
+        .collect();
+    let mapped = json!({"language": v["language"], "mistakes": words}).to_string();
+    let fixes: HashSet<String> = mistakes.iter().map(|m| ignore_key(&m.original, &m.correction)).collect();
+    let mut per_sentence: HashMap<String, usize> = HashMap::new();
+    parse_spans(input, &mapped, hint, &["word_choice".into()], ignored)
+        .into_iter()
+        .filter(|s| letters(&s.original) != letters(&s.correction) && !fixes.contains(&ignore_key(&s.original, &s.correction)))
+        .filter(|s| !mistakes.iter().any(|m| m.offset < s.offset + s.length && s.offset < m.offset + m.length))
+        .filter(|s| {
+            let n = per_sentence.entry(s.sentence.clone()).or_default();
+            *n += 1;
+            *n <= MAX_WORD_SUGGESTIONS
+        })
+        .map(|s| Span { category: "word".into(), ..s })
+        .collect()
+}
+
+/// The better word keeps the sentence's language: the sentence with it in, and the word itself
+/// when confidently detected, are in the same language as the sentence (when detectable).
+/// shortcut: a single foreign word is rarely detectable, so it can pass; add a word list if it shows up.
+pub fn same_language(s: &Span, langs: &[String]) -> bool {
+    let Some(lang) = detect_among(&s.sentence, langs) else { return true };
+    let word = crate::check::detect_reliable(&s.correction, langs);
+    detect_among(&fix_one(&s.sentence, s), langs).is_none_or(|l| l == lang) && word.is_none_or(|l| l == lang)
+}
+
+impl Pal {
+    /// Stronger words for correct but weak ones in `text` (F1-AC12). `mistakes` are the check's
+    /// spans for the same text: a better word never overlaps one. Empty text sends no request.
+    pub async fn better_words(&self, text: &str, mistakes: &[Span]) -> Result<Vec<Span>> {
+        if text.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let hint = self.hint(text);
+        let user = format!("Language hint: {}.\nText:\n{text}", hint.as_deref().unwrap_or("detect it"));
+        let reply = self.llm.chat(WORDS, &user, 0.0).await?;
+        let ignored = self.ignored_originals().await.unwrap_or_default();
+        let mut out = word_spans(text, &reply, hint.as_deref().unwrap_or("en"), &ignored, mistakes);
+        out.retain(|s| same_language(s, &self.cfg.languages));
+        Ok(out)
+    }
+}
+
 /// ponytail: small models ignore the register instruction, so Indonesian (where it is a pronoun
 /// switch) is enforced by rule: formal uses "Anda", informal "kamu". Other languages rely on the
 /// prompt; add a rule here when a language needs it (German Sie/du also changes verbs).
@@ -268,6 +340,61 @@ mod tests {
         assert!(!super::worth_it(o, "", &langs));
         assert!(!super::worth_it("The cat sat.", "The small grey cat sat down quietly on the soft mat.", &langs));
         assert!(!super::worth_it(o, "Saya menulis email ini untuk memberi tahu bahwa rapat sudah dipindahkan.", &langs));
+    }
+
+    fn mistakes(t: &str, reply: &str) -> Vec<crate::Span> {
+        crate::check::parse_spans(t, reply, "en", &crate::config::Config::default().categories, &Default::default())
+    }
+
+    #[test]
+    fn word_spans_maps_and_caps() {
+        let t = "The new office is very big and very nice and very old and very far.";
+        let reply = r#"{"language":"en","words":[
+          {"original":"very big","better":"huge","why":"One strong word."},
+          {"original":"very nice","better":"lovely","why":"x"},
+          {"original":"very old","better":"ancient","why":"x"},
+          {"original":"very far","better":"remote","why":"x"}]}"#;
+        let w = super::word_spans(t, reply, "en", &Default::default(), &[]);
+        assert_eq!(w.len(), super::MAX_WORD_SUGGESTIONS);
+        assert_eq!((w[0].original.as_str(), w[0].correction.as_str(), w[0].category.as_str()), ("very big", "huge", "word"));
+        assert_eq!(w[0].explanation, "One strong word.");
+        assert_eq!((w[0].offset, w[0].length), (18, 8));
+    }
+
+    #[test]
+    fn word_spans_skip_mistake_overlap() {
+        let t = "She go to a very big office.";
+        let m = mistakes(t, r#"{"mistakes":[{"original":"go","correction":"goes","category":"grammar","explanation":""},{"original":"very","correction":"really","category":"style","explanation":""}]}"#);
+        let reply = r#"{"words":[{"original":"very big","better":"huge","why":"x"},{"original":"office","better":"workplace","why":"x"}]}"#;
+        let w = super::word_spans(t, reply, "en", &Default::default(), &m);
+        assert_eq!(w.iter().map(|s| s.original.as_str()).collect::<Vec<_>>(), ["office"]);
+    }
+
+    #[test]
+    fn word_spans_skip_duplicates_of_a_mistake() {
+        let t = "She go home and she go out.";
+        let m = mistakes(t, r#"{"mistakes":[{"original":"go","correction":"goes","category":"grammar","explanation":""}]}"#);
+        let reply = r#"{"words":[{"original":"she go out","better":"she goes out","why":"x"}]}"#;
+        assert!(super::word_spans(t, reply, "en", &Default::default(), &m).is_empty());
+    }
+
+    #[test]
+    fn word_spans_drop_no_ops() {
+        let t = "The report is very good.";
+        let reply = r#"{"words":[{"original":"very good","better":"Very Good","why":"x"},{"original":"report","better":"report.","why":"x"},{"original":"not here","better":"x","why":"x"}]}"#;
+        assert!(super::word_spans(t, reply, "en", &Default::default(), &[]).is_empty());
+        let dismissed = [crate::check::ignore_key("very good", "excellent")].into();
+        assert!(super::word_spans(t, r#"{"words":[{"original":"very good","better":"excellent","why":"x"}]}"#, "en", &dismissed, &[]).is_empty());
+        assert!(super::word_spans(t, "garbage", "en", &Default::default(), &[]).is_empty());
+    }
+
+    #[test]
+    fn word_keeps_the_language() {
+        let langs = ["en".to_string(), "id".to_string()];
+        let t = "The film we watched last night was very good.";
+        let w = |better: &str| super::word_spans(t, &format!(r#"{{"words":[{{"original":"very good","better":"{better}","why":"x"}}]}}"#), "en", &Default::default(), &[]).remove(0);
+        assert!(super::same_language(&w("excellent"), &langs));
+        assert!(!super::same_language(&w("sangat bagus sekali"), &langs));
     }
 
     #[test]

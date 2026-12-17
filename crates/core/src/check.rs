@@ -63,18 +63,32 @@ const ISO: [(&str, &str); 18] = [
     ("hin", "hi"), ("tha", "th"), ("vie", "vi"), ("tur", "tr"),
 ];
 
+fn allowlist(langs: &[String]) -> Vec<whatlang::Lang> {
+    langs
+        .iter()
+        .filter_map(|l| ISO.iter().find(|(_, two)| two == l).and_then(|(three, _)| whatlang::Lang::from_code(*three)))
+        .collect()
+}
+
 /// Detection restricted to the languages the user writes in: reliable even on a short sentence.
 /// None when none of them are supported by whatlang.
 pub fn detect_among(s: &str, langs: &[String]) -> Option<String> {
-    let allow: Vec<whatlang::Lang> = langs
-        .iter()
-        .filter_map(|l| ISO.iter().find(|(_, two)| two == l).and_then(|(three, _)| whatlang::Lang::from_code(*three)))
-        .collect();
+    let allow = allowlist(langs);
     if allow.len() < 2 {
         return None;
     }
     let lang = whatlang::Detector::with_allowlist(allow).detect_lang(s)?;
     ISO.iter().find(|(three, _)| *three == lang.code()).map(|(_, two)| two.to_string())
+}
+
+/// Like [`detect_among`], but only a confident answer (whatlang's `is_reliable`).
+pub fn detect_reliable(s: &str, langs: &[String]) -> Option<String> {
+    let allow = allowlist(langs);
+    if allow.len() < 2 {
+        return None;
+    }
+    let info = whatlang::Detector::with_allowlist(allow).detect(s).filter(|i| i.is_reliable())?;
+    ISO.iter().find(|(three, _)| *three == info.lang().code()).map(|(_, two)| two.to_string())
 }
 
 /// ISO 639-1 code from whatlang's detection.
@@ -95,9 +109,7 @@ impl Pal {
         if input.trim().is_empty() {
             return Ok(vec![]);
         }
-        // Short text fools open detection: prefer the user's own languages, else only a confident guess.
-        let hint = detect_among(input, &self.cfg.languages)
-            .or_else(|| whatlang::detect(input).filter(|i| i.is_reliable()).map(|_| detect_lang(input)));
+        let hint = self.hint(input);
         let user = format!(
             "Language hint: {}. User writes in: {}.\nText:\n{input}",
             hint.as_deref().unwrap_or("detect it"),
@@ -108,9 +120,15 @@ impl Pal {
         Ok(parse_spans(input, &reply, hint.as_deref().unwrap_or("en"), &self.cfg.categories, &ignored))
     }
 
+    /// Short text fools open detection: prefer the user's own languages, else only a confident guess.
+    pub(crate) fn hint(&self, input: &str) -> Option<String> {
+        detect_among(input, &self.cfg.languages)
+            .or_else(|| whatlang::detect(input).filter(|i| i.is_reliable()).map(|_| detect_lang(input)))
+    }
+
     /// What the user said is not a mistake, as lowercase "original\u{1f}correction" pairs (a dismissed
     /// pair) or bare originals (every original of a suppressed pattern) (F1-AC6, F3-AC4).
-    async fn ignored_originals(&self) -> Result<HashSet<String>> {
+    pub(crate) async fn ignored_originals(&self) -> Result<HashSet<String>> {
         let suppressed: HashSet<String> = self
             .db
             .query("SELECT id FROM patterns WHERE suppressed = 1", vec![])

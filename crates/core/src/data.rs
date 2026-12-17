@@ -26,7 +26,47 @@ fn to_param(v: &Value) -> P {
     }
 }
 
+/// What `init` does with the vector collections when the embedding size is `new`.
+pub enum DimAction {
+    Keep,
+    /// The store holds no data: drop the collections and create them at the new size.
+    Rebuild,
+    /// Data was built with another size: refuse, changing nothing. The message says how to recover.
+    Refuse(String),
+}
+
+/// `cfg_dim` is the size in the config (0 = never set), `stored` the sizes of the existing
+/// collections, `empty` whether the store holds no mistakes, patterns or goals (F8-AC10), `queue`
+/// the offline queue's path when mistakes wait in it.
+pub fn dim_action(new: usize, cfg_dim: usize, stored: &[usize], empty: bool, queue: Option<&str>) -> DimAction {
+    let Some(&old) = [cfg_dim].iter().filter(|&&d| d != 0).chain(stored).find(|&&d| d != new) else { return DimAction::Keep };
+    if empty {
+        return DimAction::Rebuild;
+    }
+    // `delete all` also removes the offline queue (it is user data), so queued mistakes are moved
+    // aside for the recovery and delivered at the new size after it.
+    let (aside, back) = match queue {
+        Some(q) => (format!(" && mv \"{q}\" \"{q}.keep\""), format!(" && cat \"{q}.keep\" >> \"{q}\" && rm \"{q}.keep\" && mypal flush")),
+        None => Default::default(),
+    };
+    DimAction::Refuse(format!(
+        "embedding size changed from {old} to {new}. Your data was built with {old}. Run: mypal export > backup.json{aside} && mypal delete all --yes && mypal init && mypal import backup.json{back}"
+    ))
+}
+
 impl Pal {
+    /// No mistakes, patterns or goals (a table that does not exist yet counts as empty).
+    async fn store_empty(&self) -> Result<bool> {
+        for t in ["mistakes", "patterns", "goals"] {
+            match self.db.query(&format!("SELECT COUNT(*) AS n FROM {t}"), vec![]).await {
+                Ok(r) if r.first().map(|r| r.i("n")).unwrap_or(0) > 0 => return Ok(false),
+                Err(e) if !e.to_string().contains("undefined_table") => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(true)
+    }
+
     /// Idempotent first run: Meridian key (Keychain), embedding size, demo-mode probe, schema.
     pub async fn init(&mut self) -> Result<Value> {
         self.db.health().await?;
@@ -39,8 +79,21 @@ impl Pal {
             bootstrapped = true;
         }
         let dim = self.llm.embed("dimension probe").await?.len();
-        if self.cfg.embed_dim != 0 && self.cfg.embed_dim != dim {
-            bail!("embedding size changed from {} to {dim}: export your data, run `mypal delete all`, then init and import", self.cfg.embed_dim);
+        // Checked against the config and the collections themselves, before anything is written.
+        let cols = self.db.collection_dims().await?;
+        let stored: Vec<usize> = [PATTERNS, SENTENCES].iter().filter_map(|c| cols.get(*c).copied()).collect();
+        let queued = (self.queued() > 0).then(|| crate::memory::queue_path().display().to_string());
+        let rebuild = match dim_action(dim, self.cfg.embed_dim, &stored, self.store_empty().await?, queued.as_deref()) {
+            DimAction::Keep => false,
+            DimAction::Rebuild => true,
+            DimAction::Refuse(msg) => bail!(msg),
+        };
+        // Dropped right after the emptiness check, before the model call, so the gap stays short.
+        // shortcut: not atomic; a mistake recorded inside that gap is lost. Lock the store if that ever matters.
+        if rebuild {
+            for c in [PATTERNS, SENTENCES].into_iter().filter(|c| cols.contains_key(*c)) {
+                self.db.drop_collection(c).await?;
+            }
         }
         self.cfg.embed_dim = dim;
         let pong = self.llm.chat("Follow the instruction exactly.", "Reply with exactly the word PONG.", 0.0).await?;
@@ -148,7 +201,7 @@ impl Pal {
         for c in [PATTERNS, SENTENCES] {
             let _ = self.db.drop_collection(c).await;
         }
-        let _ = std::fs::remove_file(crate::config::home().join("queue.jsonl"));
+        let _ = std::fs::remove_file(crate::memory::queue_path());
         self.apply_schema().await
     }
 
@@ -193,5 +246,32 @@ impl Pal {
             }
         }
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedding_size_change() {
+        use super::{dim_action, DimAction::*};
+        assert!(matches!(dim_action(768, 0, &[], true, None), Keep)); // first run
+        assert!(matches!(dim_action(768, 0, &[], false, None), Keep));
+        assert!(matches!(dim_action(768, 768, &[768, 768], false, None), Keep));
+        assert!(matches!(dim_action(768, 1024, &[1024, 1024], true, None), Rebuild));
+        assert!(matches!(dim_action(768, 0, &[1024], true, None), Rebuild)); // new MYPAL_HOME, empty store
+        let Refuse(msg) = dim_action(768, 0, &[1024], false, None) else { panic!() };
+        assert!(msg.contains("1024") && msg.contains("768") && msg.contains("mypal export") && msg.contains("delete all --yes") && msg.contains("mypal import"));
+        let Refuse(msg) = dim_action(768, 1024, &[], false, None) else { panic!() };
+        assert!(msg.contains("from 1024 to 768"));
+        assert!(matches!(dim_action(768, 768, &[768, 1024], false, None), Refuse(_))); // one collection left at the old size
+        assert!(!msg.contains("queue"));
+        // Mistakes waiting in the offline queue: `delete all` removes the queue, so the recovery
+        // moves it aside first, puts it back after the import and delivers it at the new size.
+        let Refuse(msg) = dim_action(768, 0, &[1024], false, Some("/h/queue.jsonl")) else { panic!() };
+        let at = |s: &str| msg.find(s).unwrap_or_else(|| panic!("{s} missing: {msg}"));
+        assert!(at("mypal export") < at(r#"mv "/h/queue.jsonl" "/h/queue.jsonl.keep""#));
+        assert!(at(r#"mv "/h/queue.jsonl""#) < at("delete all --yes"));
+        assert!(at("mypal import") < at(r#"cat "/h/queue.jsonl.keep" >> "/h/queue.jsonl""#));
+        assert!(at(">> \"/h/queue.jsonl\"") < at("mypal flush"));
     }
 }

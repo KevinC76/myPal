@@ -35,7 +35,7 @@ struct Queued {
     ts: i64,
 }
 
-fn queue_path() -> std::path::PathBuf {
+pub(crate) fn queue_path() -> std::path::PathBuf {
     home().join("queue.jsonl")
 }
 

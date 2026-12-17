@@ -84,6 +84,15 @@ try:
                  "We shipped the new release to all customers yesterday."]:
         same(f"suggest {text[:40]!r}", cli("suggest", text)[1], api("POST", "/suggest", {"text": text})[1])
 
+    print("== better words at temperature 0: same spans (F1-AC12)")
+    for text in ["The new office is very big.", ""]:
+        same(f"words {text!r}", cli("words", text)[1], api("POST", "/words", {"text": text})[1])
+    same("words of empty text", {"words": []}, cli("words", "")[1])
+    was = cli("config", "show")[1]["suggest_words"]
+    same("suggest_words set by the api, seen by the cli", False, api("PUT", "/config", {"suggest_words": "false"})[0] == 200 and cli("config", "show")[1]["suggest_words"])
+    same("suggest_words set by the cli, seen by the api", True, cli("config", "set", "suggest_words", "true")[0] == 0 and api("GET", "/config")[1]["suggest_words"])
+    cli("config", "set", "suggest_words", json.dumps(was))
+
     print("== improve: same answer shape (wording varies by design)")
     c, a = cli("improve", "i think we should maybe meet tomorrow if you can")[1], api("POST", "/improve", {"text": "i think we should maybe meet tomorrow if you can"})[1]
     same("improve shape", sorted(c) if isinstance(c, dict) else type(c).__name__, sorted(a) if isinstance(a, dict) else type(a).__name__)
@@ -156,6 +165,7 @@ try:
         ("record an unknown outcome", ("check", "She go home.", "--record", "bogus"), "POST", "/record",
          {"span": spans[0] if spans else None, "app": "diff-api", "outcome": "bogus"}),
         ("config bad value", ("config", "set", "debounce_ms", "fast"), "PUT", "/config", {"debounce_ms": "fast"}),
+        ("config bad suggest_words", ("config", "set", "suggest_words", "maybe"), "PUT", "/config", {"suggest_words": "maybe"}),
         ("alternatives for a phrase not in the translation", ("alternatives", "pizza", "--in", "Saya makan nasi.", "--to", "id"),
          "POST", "/alternatives", {"phrase": "pizza", "translation": "Saya makan nasi.", "to": "id"}),
     ]:

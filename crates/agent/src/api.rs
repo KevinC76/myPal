@@ -41,6 +41,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/check", post(check))
         .route("/record", post(record))
         .route("/suggest", post(suggest))
+        .route("/words", post(words))
         .route("/mistakes", get(mistakes))
         .route("/patterns", get(patterns))
         .route("/patterns/{id}/examples", get(examples))
@@ -110,9 +111,11 @@ struct Act {
     index: usize,
 }
 
-/// Drive the correction card without a mouse: open <mark index>, accept, dismiss, improve, pick <rewrite index>.
+/// Drive the correction card without a mouse: open <mark index>, accept, dismiss, improve, tab,
+/// badge (list every suggestion, as a click on the pal badge does), pick <index> (into the list
+/// when it is open, else into the rewrites), close.
 async fn agent_act(State(s): S, Json(b): Json<Act>) -> R {
-    if !["open", "accept", "dismiss", "improve", "pick", "close", "tab"].contains(&b.action.as_str()) {
+    if !["open", "accept", "dismiss", "improve", "pick", "close", "tab", "badge"].contains(&b.action.as_str()) {
         return bad(format!("unknown action {}", b.action));
     }
     s.ui.lock().unwrap().actions.push((b.action.clone(), b.index));
@@ -134,6 +137,13 @@ async fn check(State(s): S, Json(b): Json<Text>) -> R {
 
 async fn suggest(State(s): S, Json(b): Json<Text>) -> R {
     ok(s.pal.read().await.better_sentence(&b.text).await.map(|s| json!({"suggestion": s})))
+}
+
+/// Better words (F1-AC12); the check runs first so a word never overlaps a mistake.
+async fn words(State(s): S, Json(b): Json<Text>) -> R {
+    let pal = s.pal.read().await;
+    let res = async { pal.better_words(&b.text, &pal.check(&b.text).await?).await }.await;
+    ok(res.map(|w| json!({"words": w})))
 }
 
 #[derive(Deserialize)]

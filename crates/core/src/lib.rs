@@ -16,7 +16,7 @@ mod memory;
 mod patterns;
 pub mod writing;
 
-pub use check::{fix_all, fix_one, Span};
+pub use check::{fix_all, fix_one, ignore_key, Span};
 
 #[cfg(test)]
 mod props;

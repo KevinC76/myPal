@@ -7,7 +7,7 @@ use crate::{
     llm::{clean, extract_json, list},
     patterns::contains_word,
     text::{sentences, utf16_at, utf16_len},
-    writing::indonesian_register,
+    writing::{indonesian_register, word_spans, MAX_WORD_SUGGESTIONS},
 };
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -59,6 +59,13 @@ fn reply_for(input: &str, picks: &[(usize, usize, String, usize)]) -> String {
         })
         .collect();
     json!({"language": "en", "mistakes": mistakes}).to_string()
+}
+
+/// `reply_for` in the better-words shape: `words` of `{original, better, why}`.
+fn words_reply_for(input: &str, picks: &[(usize, usize, String, usize)]) -> String {
+    let v: Value = serde_json::from_str(&reply_for(input, picks)).unwrap();
+    let words: Vec<Value> = v["mistakes"].as_array().unwrap().iter().map(|m| json!({"original": m["original"], "better": m["correction"], "why": "x"})).collect();
+    json!({"language": "en", "words": words}).to_string()
 }
 
 fn json_obj() -> impl Strategy<Value = Value> {
@@ -190,6 +197,33 @@ proptest! {
         for s in parse_spans(&input, &reply, "en", &all(), &ignored) {
             prop_assert!(!spans.iter().any(|d| d.original == s.original && d.correction == s.correction));
         }
+    }
+
+    // ---- writing: better words (F1-AC12) ----
+
+    #[test]
+    fn word_spans_valid(
+        input in text(),
+        picks in prop::collection::vec((0usize..20, 1usize..4, phrase(), 0usize..10), 0..8),
+        mistake_picks in prop::collection::vec((0usize..20, 1usize..3, phrase(), 0usize..10), 0..3),
+    ) {
+        let mistakes = parse_spans(&input, &reply_for(&input, &mistake_picks), "en", &all(), &HashSet::new());
+        let spans = word_spans(&input, &words_reply_for(&input, &picks), "en", &HashSet::new(), &mistakes);
+        let mut per_sentence: std::collections::HashMap<&str, usize> = Default::default();
+        for s in &spans {
+            prop_assert_eq!(utf16_slice(&input, s.offset, s.length), Some(s.original.clone()));
+            prop_assert_eq!(s.category.as_str(), "word");
+            prop_assert!(s.original.to_lowercase() != s.correction.to_lowercase());
+            prop_assert!(input.contains(&s.sentence) && s.sentence.contains(&s.original));
+            prop_assert!(mistakes.iter().all(|m| s.offset + s.length <= m.offset || m.offset + m.length <= s.offset), "overlaps a mistake");
+            *per_sentence.entry(s.sentence.as_str()).or_default() += 1;
+        }
+        prop_assert!(per_sentence.values().all(|&n| n <= MAX_WORD_SUGGESTIONS));
+    }
+
+    #[test]
+    fn word_spans_never_panics(input in "\\PC*", reply in prop_oneof!["\\PC*", json_obj().prop_map(|v| v.to_string())]) {
+        let _ = word_spans(&input, &reply, "en", &HashSet::new(), &[]);
     }
 
     // ---- goals: drill grading ----
