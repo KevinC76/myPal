@@ -5,7 +5,7 @@
   --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
-  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
+  --color-error: oklch(48% 0.19 27); --color-success: oklch(45% 0.12 150);
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
   /* myPal palette, second iteration (2026-12-17, F9): four anchors, canvas #FBEBDA, pink #F8BED7,
@@ -20,7 +20,7 @@
   --color-accent: #6E5442; --color-accent-hover: #5A4435; --color-accent-ink: #FBEBDA; --color-accent-strong: #523F31;
   --color-pop: #F8BED7; --color-pop-soft: #F8BED7; --color-pop-ink: #3B2E24;
   --color-mauve: #C092AD; --color-mauve-strong: #9A6A8C;
-  --color-focus: #9A6A8C;
+  --color-focus: #8A5C7D;
   --font-display: "Epilogue", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "IBM Plex Mono", ui-monospace, monospace;
   --radius-card: 12px; --radius-pill: 999px; --rule-hair: 1px;
