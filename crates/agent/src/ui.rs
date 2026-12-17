@@ -301,6 +301,12 @@ fn badge_place(field: CGRect, clip: Option<CGRect>, screens: &[NSRect], primary_
     Some(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)))
 }
 
+/// Forget checked sentences that are no longer in the field, so one deleted and typed again is
+/// checked again. Text that was in the field when it gained focus stays checked while it is there.
+fn forget_gone(checked: &mut HashSet<String>, value: &str) {
+    checked.retain(|s| value.contains(s.as_str()));
+}
+
 /// The overlap of two rects, if they overlap.
 fn intersect(a: CGRect, b: CGRect) -> Option<CGRect> {
     let (x, y) = (a.origin.x.max(b.origin.x), a.origin.y.max(b.origin.y));
@@ -648,6 +654,7 @@ impl Agent {
         if value != self.last_value {
             self.last_value = value.clone();
             self.last_change = Instant::now();
+            forget_gone(&mut self.checked, &value);
         }
         self.locate_marks(&el, &value);
         if self.tap.is_none() {
@@ -837,7 +844,8 @@ impl Agent {
     }
 
     fn leave_element(&mut self) {
-        if std::env::var("MYPAL_DEBUG").is_ok() && self.element.is_some() {
+        let left = self.element.is_some();
+        if std::env::var("MYPAL_DEBUG").is_ok() && left {
             eprintln!("leave element");
         }
         // Marks left unanswered are not remembered: ignoring an underline is not confirming a mistake.
@@ -847,6 +855,11 @@ impl Agent {
         self.badge = None;
         self.hide_card();
         self.draw();
+        // GET /api/agent must not keep the last field's marks and badge (callers return early);
+        // once per leave, not on every tick without a field.
+        if left {
+            self.publish(false);
+        }
     }
 
     fn draw(&mut self) {
@@ -1414,5 +1427,12 @@ mod tests {
         drop(held);
         *lock.try_write().unwrap() = 7;
         assert_eq!(read_or_last(&lock, |v| *v, &mut last), 7);
+    }
+
+    #[test]
+    fn a_sentence_deleted_and_typed_again_is_checked_again() {
+        let mut checked: HashSet<String> = ["She go home.".to_string(), "Hi there.".to_string()].into();
+        forget_gone(&mut checked, "Hi there. She go");
+        assert!(!checked.contains("She go home.") && checked.contains("Hi there."));
     }
 }

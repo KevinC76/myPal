@@ -95,7 +95,9 @@ try {
     await page.locator('#r').click(); await f.evaluate((e) => { e.value = '' }); await f.click(); await sleep(2500)
     await page.keyboard.type(s, { delay: 30 })
   }
-  const last = JSON.stringify(await call('/mistakes?limit=1'))
+  // Records are written in the background (an embedding and a model call), so one from the steps
+  // above may still land: look for rows of this section's own sentences, not at the newest row.
+  const stored = async (...sentences) => (await call('/mistakes?limit=20')).filter((m) => sentences.includes(m.sentence))
   const S1 = 'The new office is very big.'
   await fresh(S1)
   const w1 = await waitMark((m) => m.category === 'word')
@@ -105,7 +107,8 @@ try {
     const v = await value()
     check('word: Tab replaces only that word', v === S1.replace(w1.original, w1.correction), JSON.stringify(v))
     await sleep(1500)
-    check('word: nothing is stored', JSON.stringify(await call('/mistakes?limit=1')) === last)
+    const rows = await stored(S1, v)
+    check('word: nothing is stored', rows.length === 0, JSON.stringify(rows))
   }
 
   // Review focus 1: a better word inside a sentence that also has a clearer version.
@@ -140,7 +143,8 @@ try {
     const offered = (await call('/words', { text: await value() })).words?.some(pair)
     check('word: a dismissed pair stays hidden after an edit', !(await call('/agent')).marks.some(pair),
       offered ? '' : '(the model did not offer that pair again, so this run proves little)')
-    check('word: Dismiss stores nothing', JSON.stringify(await call('/mistakes?limit=1')) === last)
+    const rows = await stored(S1, await value())
+    check('word: Dismiss stores nothing', rows.length === 0, JSON.stringify(rows))
   } else {
     check('word: dismiss a better word', false, 'no word mark')
   }
