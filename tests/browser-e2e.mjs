@@ -184,12 +184,51 @@ try {
       for (let i = 0; i < 10; i++) { await sleep(100); moved = (await call('/agent')).badge; if (moved && Math.abs(moved.rect[0] - after.badge.rect[0] - 120) <= 2) break }
       check('badge: follows a window move within a second', moved && Math.abs(moved.rect[0] - after.badge.rect[0] - 120) <= 2, JSON.stringify({ before: after.badge.rect, after: moved?.rect }))
       await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: bounds.left } }); await sleep(700)
+
+      // Scrolling the page moves the field up by 60 px: the badge follows (Cocoa y grows). Room
+      // above keeps the field inside the page's visible part, so the badge is not clamped.
+      await page.evaluate(() => { document.body.style.padding = '200px 0 2000px'; scrollTo(0, 0) }); await sleep(700)
+      const top = (await call('/agent')).badge
+      await page.evaluate(() => scrollBy(0, 60))
+      let scrolled
+      for (let i = 0; i < 10; i++) { await sleep(100); scrolled = (await call('/agent')).badge; if (top && scrolled && Math.abs(scrolled.rect[1] - top.rect[1] - 60) <= 2) break }
+      check('badge: follows scrolling within a second', top && scrolled && Math.abs(scrolled.rect[1] - top.rect[1] - 60) <= 2, JSON.stringify({ before: top?.rect, after: scrolled?.rect }))
+      await page.evaluate(() => { document.body.style.padding = ''; scrollTo(0, 0) }); await sleep(700)
       for (let i = 0; i < 5 && (await call('/agent')).badge; i++) {
         await call('/agent/act', { action: 'badge' }); await sleep(500)
         await call('/agent/act', { action: 'pick', index: 0 }); await sleep(1500)
       }
     }
     check('badge: hidden at 0', (await call('/agent')).badge === null, JSON.stringify((await call('/agent')).badge))
+  }
+
+  // The badge is gone when focus leaves the field (to the page itself, which is not editable).
+  await fresh(S4)
+  let shown
+  for (let i = 0; i < 40 && !shown; i++) { await sleep(500); shown = (await call('/agent')).badge }
+  if (shown) {
+    await f.evaluate((e) => e.blur())
+    let gone = false
+    for (let i = 0; i < 20 && !gone; i++) { await sleep(100); gone = (await call('/agent')).badge === null }
+    check('badge: hidden when focus leaves the field', gone, JSON.stringify((await call('/agent')).badge))
+  } else {
+    check('badge: hidden when focus leaves the field', false, 'no badge to begin with')
+  }
+
+  // suggest_words off: no better-word request, so no word mark (F1-AC12). A pair not dismissed above.
+  const S5 = 'This soup is very good.'
+  const was = (await call('/config')).suggest_words
+  const put = (body) => fetch(`http://127.0.0.1:${PORT}/api/config`, { method: 'PUT', headers: { 'x-mypal-token': token, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  try {
+    await put({ suggest_words: false })
+    await fresh(S5) // a newly focused field starts with nothing checked
+    for (let i = 0; i < 20 && !((await call('/agent')).checked_sentences >= 1); i++) await sleep(500)
+    await sleep(6000) // as long as a suggestion would take to arrive
+    const offered = (await call('/words', { text: S5 })).words?.length > 0
+    check('suggest_words off: no word mark', !(await call('/agent')).marks.some((m) => m.category === 'word'),
+      offered ? '' : '(the model offers no better word here anyway, so this run proves little)')
+  } finally {
+    await put({ suggest_words: was })
   }
 } finally {
   agent.kill()
