@@ -13,6 +13,8 @@ use std::ffi::c_void;
 
 type AXUIElementRef = *const c_void;
 type AXValueRef = *const c_void;
+const AX_VALUE_CGPOINT: u32 = 1;
+const AX_VALUE_CGSIZE: u32 = 2;
 const AX_VALUE_CGRECT: u32 = 3;
 const AX_VALUE_CFRANGE: u32 = 4;
 
@@ -310,6 +312,28 @@ impl Element {
         let o = self.copy("AXFrame")?;
         let mut rect = CGRect::default();
         unsafe { AXValueGetValue(o.0, AX_VALUE_CGRECT, &mut rect as *mut _ as *mut c_void) }.then_some(rect)
+    }
+
+    /// `AXPosition` and `AXSize`, which every element reports (top-left origin). Unlike `AXFrame`
+    /// this is the whole element, also the part scrolled out of view: cut it with `clip()`.
+    pub fn rect(&self) -> Option<CGRect> {
+        let (mut p, mut s) = (CGPoint::new(0.0, 0.0), CGSize::new(0.0, 0.0));
+        let ok = self.copy("AXPosition").is_some_and(|o| unsafe { AXValueGetValue(o.0, AX_VALUE_CGPOINT, &mut p as *mut _ as *mut c_void) })
+            && self.copy("AXSize").is_some_and(|o| unsafe { AXValueGetValue(o.0, AX_VALUE_CGSIZE, &mut s as *mut _ as *mut c_void) });
+        (ok && s.width > 0.0 && s.height > 0.0).then(|| CGRect::new(&p, &s))
+    }
+
+    /// The nearest ancestor that cuts what is visible of this field: its scroll view (AppKit) or
+    /// the page (browsers, Electron apps).
+    pub fn clip(&self) -> Option<Element> {
+        let mut e = self.clone();
+        for _ in 0..12 {
+            e = e.copy("AXParent").map(|o| Element(unsafe { CFRetain(o.0) }))?;
+            if matches!(e.string("AXRole").as_deref(), Some("AXScrollArea" | "AXWebArea")) {
+                return Some(e);
+            }
+        }
+        None
     }
 
     pub fn set_selected_range(&self, range: CFRange) -> bool {

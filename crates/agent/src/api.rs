@@ -111,9 +111,11 @@ struct Act {
     index: usize,
 }
 
-/// Drive the correction card without a mouse: open <mark index>, accept, dismiss, improve, pick <rewrite index>.
+/// Drive the correction card without a mouse: open <mark index>, accept, dismiss, improve, tab,
+/// badge (list every suggestion, as a click on the pal badge does), pick <index> (into the list
+/// when it is open, else into the rewrites), close.
 async fn agent_act(State(s): S, Json(b): Json<Act>) -> R {
-    if !["open", "accept", "dismiss", "improve", "pick", "close", "tab"].contains(&b.action.as_str()) {
+    if !["open", "accept", "dismiss", "improve", "pick", "close", "tab", "badge"].contains(&b.action.as_str()) {
         return bad(format!("unknown action {}", b.action));
     }
     s.ui.lock().unwrap().actions.push((b.action.clone(), b.index));
