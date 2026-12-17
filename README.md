@@ -60,7 +60,8 @@ Without a provider Meridian answers from its mock provider and the app shows **d
   and *Settings* (connection, languages, categories, apps never read, export, import, delete).
 - **The CLI**, for scripts: `target/debug/mypal --help`. Every command prints JSON, e.g.
   `mypal check "She go home." --record accepted`, `mypal patterns --days 30`,
-  `mypal translate "Selamat pagi" --to en`.
+  `mypal translate "Selamat pagi" --to en`, `mypal words "The new office is very big."` (stronger
+  words for correct but weak ones).
 
 ## Tests
 

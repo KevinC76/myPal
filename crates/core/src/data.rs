@@ -26,7 +26,40 @@ fn to_param(v: &Value) -> P {
     }
 }
 
+/// What `init` does with the vector collections when the embedding size is `new`.
+pub enum DimAction {
+    Keep,
+    /// The store holds no data: drop the collections and create them at the new size.
+    Rebuild,
+    /// Data was built with another size: refuse, changing nothing. The message says how to recover.
+    Refuse(String),
+}
+
+/// `cfg_dim` is the size in the config (0 = never set), `stored` the sizes of the existing
+/// collections, `empty` whether the store holds no mistakes, patterns or goals (F8-AC10).
+pub fn dim_action(new: usize, cfg_dim: usize, stored: &[usize], empty: bool) -> DimAction {
+    let Some(&old) = [cfg_dim].iter().filter(|&&d| d != 0).chain(stored).find(|&&d| d != new) else { return DimAction::Keep };
+    if empty {
+        return DimAction::Rebuild;
+    }
+    DimAction::Refuse(format!(
+        "embedding size changed from {old} to {new}. Your data was built with {old}. Run: mypal export > backup.json && mypal delete all --yes && mypal init && mypal import backup.json"
+    ))
+}
+
 impl Pal {
+    /// No mistakes, patterns or goals (a table that does not exist yet counts as empty).
+    async fn store_empty(&self) -> Result<bool> {
+        for t in ["mistakes", "patterns", "goals"] {
+            match self.db.query(&format!("SELECT COUNT(*) AS n FROM {t}"), vec![]).await {
+                Ok(r) if r.first().map(|r| r.i("n")).unwrap_or(0) > 0 => return Ok(false),
+                Err(e) if !e.to_string().contains("undefined_table") => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(true)
+    }
+
     /// Idempotent first run: Meridian key (Keychain), embedding size, demo-mode probe, schema.
     pub async fn init(&mut self) -> Result<Value> {
         self.db.health().await?;
@@ -39,12 +72,22 @@ impl Pal {
             bootstrapped = true;
         }
         let dim = self.llm.embed("dimension probe").await?.len();
-        if self.cfg.embed_dim != 0 && self.cfg.embed_dim != dim {
-            bail!("embedding size changed from {} to {dim}: export your data, run `mypal delete all`, then init and import", self.cfg.embed_dim);
-        }
+        // Checked against the config and the collections themselves, before anything is written.
+        let cols = self.db.collection_dims().await?;
+        let stored: Vec<usize> = [PATTERNS, SENTENCES].iter().filter_map(|c| cols.get(*c).copied()).collect();
+        let rebuild = match dim_action(dim, self.cfg.embed_dim, &stored, self.store_empty().await?) {
+            DimAction::Keep => false,
+            DimAction::Rebuild => true,
+            DimAction::Refuse(msg) => bail!(msg),
+        };
         self.cfg.embed_dim = dim;
         let pong = self.llm.chat("Follow the instruction exactly.", "Reply with exactly the word PONG.", 0.0).await?;
         self.cfg.demo_mode = !pong.to_uppercase().contains("PONG");
+        if rebuild {
+            for c in [PATTERNS, SENTENCES].into_iter().filter(|c| cols.contains_key(*c)) {
+                self.db.drop_collection(c).await?;
+            }
+        }
         self.apply_schema().await?;
         // Pattern vectors hold each rule's embedding; refresh them (cheap at one user's scale) so a
         // changed embedding model or an older vector format never mislinks new mistakes.
@@ -193,5 +236,23 @@ impl Pal {
             }
         }
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedding_size_change() {
+        use super::{dim_action, DimAction::*};
+        assert!(matches!(dim_action(768, 0, &[], true), Keep)); // first run
+        assert!(matches!(dim_action(768, 0, &[], false), Keep));
+        assert!(matches!(dim_action(768, 768, &[768, 768], false), Keep));
+        assert!(matches!(dim_action(768, 1024, &[1024, 1024], true), Rebuild));
+        assert!(matches!(dim_action(768, 0, &[1024], true), Rebuild)); // new MYPAL_HOME, empty store
+        let Refuse(msg) = dim_action(768, 0, &[1024], false) else { panic!() };
+        assert!(msg.contains("1024") && msg.contains("768") && msg.contains("mypal export") && msg.contains("delete all --yes") && msg.contains("mypal import"));
+        let Refuse(msg) = dim_action(768, 1024, &[], false) else { panic!() };
+        assert!(msg.contains("from 1024 to 768"));
+        assert!(matches!(dim_action(768, 768, &[768, 1024], false), Refuse(_))); // one collection left at the old size
     }
 }

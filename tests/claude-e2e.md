@@ -8,7 +8,8 @@ Environment (already running):
 - A headless agent serves the local API on http://127.0.0.1:7420. Every /api call needs the header
   `x-mypal-token: <contents of "$MYPAL_HOME/api-token">`. Routes: GET /api/status, /api/agent,
   /api/mistakes, /api/patterns, /api/patterns/{id}/examples, /api/goals, /api/goals/{id}/progress,
-  /api/config, /api/export; POST /api/check {text}, /api/record {span,app,outcome},
+  /api/config, /api/export; POST /api/check {text}, /api/suggest {text}, /api/words {text},
+  /api/record {span,app,outcome},
   /api/patterns/{id}/suppress {on}, /api/improve {text,tone}, /api/translate {text,to,formality},
   /api/alternatives {phrase,translation,to}, /api/goals {text,lang,target_date},
   /api/goals/{id}/drills {n}, /api/drills/{id}/answer {response}, /api/delete {kind,...},
@@ -32,6 +33,13 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
 - F1 sentence suggestions: `mypal suggest` on a wordy sentence of 8+ words returns a shorter
   sentence with the same meaning and language (English and Indonesian), and on a clear sentence
   returns null; `POST /api/suggest` agrees with the CLI.
+- F1 better words (F1-AC12): `mypal words "The new office is very big."` returns
+  `{"words": [...]}` with spans of category `word` whose offset/length (UTF-16) point at `original`,
+  at most 3 per sentence, none overlapping a mistake span from `mypal check` on the same text, and
+  a stronger word in the same language with a one-line why (also on an Indonesian sentence);
+  `mypal words ""` returns `{"words": []}`; `POST /api/words {text}` agrees with the CLI;
+  `mypal words` records nothing (`mypal mistakes --limit 1` is unchanged). `suggest_words` is on
+  by default and `mypal config set suggest_words false` persists (restore it after).
 - F2 memory: `mypal check --record accepted` stores mistakes; `mypal mistakes` shows them with
   lang, category, sentence, outcome and a pattern id; similar mistakes share a pattern.
 - F2 offline: set chirondb_url to an unused port with `mypal config set`, record a mistake (it is

@@ -32,6 +32,8 @@ enum Cmd {
     Master { pattern: String, #[arg(long)] undo: bool },
     /// F1: a clearer, more effective version of one sentence (null when it is fine).
     Suggest { text: String },
+    /// F1: stronger words for correct but weak ones ("-" = stdin); runs the check first.
+    Words { text: String },
     /// F4: rewrites of a sentence or alternatives for a word.
     Improve { text: String, #[arg(long, default_value = "neutral")] tone: String },
     /// F5: translate (source language detected).
@@ -140,6 +142,11 @@ async fn run(cmd: Cmd) -> Result<Value> {
             json!({"pattern": pattern, "suppressed": !undo})
         }
         Cmd::Suggest { text } => json!({"suggestion": pal.better_sentence(&arg_text(text)?).await?}),
+        Cmd::Words { text } => {
+            let text = arg_text(text)?;
+            let mistakes = pal.check(&text).await?;
+            json!({"words": pal.better_words(&text, &mistakes).await?})
+        }
         Cmd::Master { pattern, undo } => {
             pal.master(&pattern, !undo).await?;
             json!({"id": pattern, "mastered": !undo})

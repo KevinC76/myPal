@@ -41,6 +41,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/check", post(check))
         .route("/record", post(record))
         .route("/suggest", post(suggest))
+        .route("/words", post(words))
         .route("/mistakes", get(mistakes))
         .route("/patterns", get(patterns))
         .route("/patterns/{id}/examples", get(examples))
@@ -134,6 +135,13 @@ async fn check(State(s): S, Json(b): Json<Text>) -> R {
 
 async fn suggest(State(s): S, Json(b): Json<Text>) -> R {
     ok(s.pal.read().await.better_sentence(&b.text).await.map(|s| json!({"suggestion": s})))
+}
+
+/// Better words (F1-AC12); the check runs first so a word never overlaps a mistake.
+async fn words(State(s): S, Json(b): Json<Text>) -> R {
+    let pal = s.pal.read().await;
+    let res = async { pal.better_words(&b.text, &pal.check(&b.text).await?).await }.await;
+    ok(res.map(|w| json!({"words": w})))
 }
 
 #[derive(Deserialize)]
