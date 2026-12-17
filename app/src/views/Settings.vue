@@ -100,12 +100,12 @@ async function deleteAll() {
       <section class="setting" aria-labelledby="s-conn">
         <h2 id="s-conn" class="label">Connection</h2>
         <dl class="facts">
-          <dt>ChironDB</dt>
-          <dd>{{ status?.chirondb.ok ? `running, version ${status.chirondb.version}` : (status?.chirondb.fix ? `down. Run ${status.chirondb.fix}` : 'unknown') }}</dd>
-          <dt>Meridian</dt>
-          <dd>{{ status?.meridian.ok ? (status.meridian_key ? 'running, key in Keychain' : 'running, not set up') : (status?.meridian.fix ? `down. Run ${status.meridian.fix}` : 'unknown') }}</dd>
-          <dt>Offline queue</dt>
-          <dd class="num">{{ status?.queued ?? 0 }} waiting</dd>
+          <div><dt>ChironDB</dt>
+          <dd>{{ status?.chirondb.ok ? `running, version ${status.chirondb.version}` : (status?.chirondb.fix ? `down. Run ${status.chirondb.fix}` : 'unknown') }}</dd></div>
+          <div><dt>Meridian</dt>
+          <dd>{{ status?.meridian.ok ? (status.meridian_key ? 'running, key in Keychain' : 'running, not set up') : (status?.meridian.fix ? `down. Run ${status.meridian.fix}` : 'unknown') }}</dd></div>
+          <div><dt>Offline queue</dt>
+          <dd class="num">{{ status?.queued ?? 0 }} waiting</dd></div>
         </dl>
         <fieldset class="seg">
           <legend>Where the stack runs</legend>
@@ -115,10 +115,8 @@ async function deleteAll() {
           <label for="m-r">Another host</label>
         </fieldset>
         <form class="form" @submit.prevent="save({ meridian_url: cfg.meridian_url, chirondb_url: cfg.chirondb_url }, 'Endpoints saved')">
-          <div class="form__row">
-            <label class="field grow"><span>Meridian</span><input v-model="cfg.meridian_url" name="meridian_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
-            <label class="field grow"><span>ChironDB</span><input v-model="cfg.chirondb_url" name="chirondb_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
-          </div>
+          <label class="field"><span>Meridian</span><input v-model="cfg.meridian_url" name="meridian_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
+          <label class="field"><span>ChironDB</span><input v-model="cfg.chirondb_url" name="chirondb_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
           <div class="actions">
             <button v-if="cfg.mode === 'remote'" type="submit" class="btn btn--quiet">Save endpoints</button>
             <button type="button" class="btn" :disabled="setting" :aria-busy="setting" @click="setup">{{ setting ? 'Connecting' : status?.meridian_key ? 'Check connection' : 'Set up myPal' }}</button>
@@ -161,11 +159,15 @@ async function deleteAll() {
           <span>Suggest a clearer version of sentences that have no mistakes</span>
         </label>
         <label class="check">
+          <input type="checkbox" name="suggest_words" :checked="cfg.suggest_words" @change="save({ suggest_words: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
+          <span>Suggest stronger words for correct but weak ones</span>
+        </label>
+        <label class="check">
           <input type="checkbox" name="tab_accepts" :checked="cfg.tab_accepts" @change="save({ tab_accepts: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
           <span>Tab accepts the suggestion next to the cursor</span>
         </label>
-        <form class="form__row" @submit.prevent="save({ languages: languages, debounce_ms: String(cfg.debounce_ms) }, 'Saved')">
-          <label class="field grow"><span>Languages you write in</span><input v-model="languages" name="languages" autocomplete="off" placeholder="en, id" /></label>
+        <form class="form" @submit.prevent="save({ languages: languages, debounce_ms: String(cfg.debounce_ms) }, 'Saved')">
+          <label class="field"><span>Languages you write in</span><input v-model="languages" name="languages" autocomplete="off" placeholder="en, id" /></label>
           <label class="field"><span>Pause before checking (ms)</span><input v-model.number="cfg.debounce_ms" name="debounce" type="number" min="200" max="5000" step="100" inputmode="numeric" /></label>
           <button type="submit" class="btn btn--quiet">Save</button>
         </form>
@@ -186,7 +188,7 @@ async function deleteAll() {
           <label class="btn btn--quiet file">Import an export<input type="file" name="import" accept="application/json" @change="importData" /></label>
         </div>
         <p class="helper small" role="status">{{ importMsg }}</p>
-        <form class="form__row" @submit.prevent="deleteRange">
+        <form class="form" @submit.prevent="deleteRange">
           <label class="field"><span>From</span><input v-model="range.from" name="from" type="date" required /></label>
           <label class="field"><span>To</span><input v-model="range.to" name="to" type="date" required /></label>
           <button type="submit" class="btn btn--quiet">Delete this range</button>

@@ -57,7 +57,9 @@ Without a provider Meridian answers from its mock provider and the app shows **d
   Password fields and the apps listed in Settings are never read.
 - **The app** (menu bar › Open myPal): *Mistakes* (your recurring patterns, trends, examples of
   correct use), *Translate*, *Improve*, *Goals* (practice from your own mistakes, spaced review)
-  and *Settings* (connection, languages, categories, apps never read, export, import, delete).
+  and *Settings*, the last item of the sidebar (connection, languages, categories, clearer
+  sentences, stronger words for correct but weak ones, Tab accepts, apps never read, export, import,
+  delete).
 - **The CLI**, for scripts: `target/debug/mypal --help`. Every command prints JSON, e.g.
   `mypal check "She go home." --record accepted`, `mypal patterns --days 30`,
   `mypal translate "Selamat pagi" --to en`, `mypal words "The new office is very big."` (stronger
@@ -83,18 +85,25 @@ report to `tests/results/`.
 
 ## Brand
 
-The logo (`docs/assets/logo.png`, app icons in `app/src-tauri/icons`) sets the palette, declared
-once as tokens in `app/src/styles/tokens.css`. First iteration (2026-12-14): the logo's ivory is the
-main colour, near-black ink carries text and the primary action, and the logo's honey only tints
-state tags.
+The logo (`docs/assets/logo.png`, app icons in `app/src-tauri/icons`) gave the first palette
+(2026-12-14: ivory, near-black ink, honey tags). Second iteration (2026-12-17, requirements F9):
+four anchors, canvas `#FBEBDA`, pink `#F8BED7`, mauve `#C092AD` and brown `#92745B`, with darker
+shades of the brown and the mauve where text and the focus ring need the contrast. Declared once
+as tokens in `app/src/styles/tokens.css`, light and dark. `tests/ui-e2e.mjs` checks every text in
+every view against its background in both modes (at least 4.5:1) and the focus ring (at least 3:1).
 
 | Role | Light | Dark | Used for |
 | --- | --- | --- | --- |
-| Canvas (ivory, from the logo) | `#F9F6EF` | `#171613` | App canvas |
-| Sidebar and quiet surfaces | `#F2EEE4`, `#E9E3D6` | `#201E1A`, `#2B2823` | Sidebar, selected item, panels |
-| Ink | `#1F1C18` | `#F9F6EF` | Text, icons, primary buttons, selected choices, focus ring |
-| Muted | `#6B655C` | `#A9A297` | Secondary text |
-| Honey (from the logo) | `#F1E4CF` tint | `#3A3123` tint | "improving" and "correct" tags, picked word |
+| Canvas | `#FBEBDA` | `#1E1813` | App background |
+| Sidebar and quiet surfaces | `#F4E0CB`, `#EBD3BA` | `#281F18`, `#33281F` | Sidebar, hover, panels, quiet buttons |
+| Ink | `#3B2E24` | `#FBEBDA` | Text (11.2:1, 15.1:1 on the canvas) |
+| Muted | `#6E5442` | `#C9AE96` | Secondary text (6.0:1, 8.4:1) |
+| Primary action | `#6E5442`, text `#FBEBDA` | `#C9AE96`, text `#1E1813` | Primary buttons, selected choices (6.0:1, 8.4:1) |
+| Brown | `#92745B` | `#92745B` | Non-text only: the agent's chip hairline |
+| Pink | `#F8BED7`, text `#3B2E24` | `#F8BED7`, text `#1E1813` | "improving", "correct", "allowed" and status tags, picked word, selection (8.3:1, 11.2:1) |
+| Mauve | `#C092AD` | `#C092AD` | Better-word tint (agent overlay) |
+| Mauve, strong | `#9A6A8C` | `#C092AD` | Focus ring (3.4:1 on the sidebar, 6.1:1 dark), better-word underline (agent overlay) |
+| Rules | `#DCC3AA`, `#EBD8C4` | `#4A3C30`, `#33281F` | Hairlines |
 
 ## Status
 
@@ -103,7 +112,7 @@ The test results:
 
 - unit and property tests: 24/24, with the properties also run at a million cases each;
 - the CLI-vs-API differential test: 31/31;
-- the UI end-to-end test: 14/14;
+- the UI end-to-end test: 19/19 (2026-12-17, with the brand v2 contrast and layout checks);
 - the stack smoke test: 21/21;
 - the agent end-to-end test in TextEdit;
 - the latest acceptance test by Claude Code: 35 of 43 criteria pass, 8 partial and none failing. The partial ones are model quality: pattern grouping, goal relevance, translation alternatives. Reports are in

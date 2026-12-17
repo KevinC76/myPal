@@ -10,7 +10,7 @@ import Settings from './views/Settings.vue'
 import { Languages, PenLine, Settings as SettingsIcon, SpellCheck, Target } from '@lucide/vue'
 
 const views = { mistakes: Mistakes, translate: Translate, improve: Improve, goals: Goals, settings: Settings }
-// Settings is not a sidebar destination: it is the icon at the top right.
+// Settings is the last sidebar item, pinned to the bottom (last in the narrow bar); the status tag at the top right also opens it.
 const nav = [
   { key: 'mistakes', name: 'Mistakes', icon: SpellCheck },
   { key: 'translate', name: 'Translate', icon: Languages },
@@ -52,11 +52,11 @@ const needsSetup = computed(() => status.value && (!status.value.meridian_key ||
           <component :is="n.icon" aria-hidden="true" /><span>{{ n.name }}</span>
         </a>
       </nav>
+      <a class="nav-end" href="#/settings" :aria-current="route.view === 'settings' ? 'page' : undefined" title="Settings"><SettingsIcon aria-hidden="true" /><span>Settings</span></a>
     </aside>
     <div>
       <div class="topbar">
         <a class="tag" :class="`tag--${stack.kind}`" href="#/settings">{{ stack.text }}</a>
-        <a class="icon-btn" href="#/settings" aria-label="Settings" title="Settings" :aria-current="route.view === 'settings' ? 'page' : undefined"><SettingsIcon aria-hidden="true" /></a>
       </div>
       <main class="container screen">
         <p v-if="needsSetup && route.view !== 'settings'" class="notice">
