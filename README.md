@@ -53,7 +53,8 @@ Without a provider Meridian answers from its mock provider and the app shows **d
 
 - **While you write, in any app:** mistakes get a red underline after you pause. Click one for the
   card: Accept replaces it, Dismiss teaches myPal it was not a mistake, Improve offers rewrites of
-  the sentence. ⌃⌥⌘K checks the selected text in apps that hide text positions; ⌃⌥⌘P pauses.
+  the sentence. A correct but weak word gets a mauve underline with a stronger one ("Better: huge");
+  it is never stored as a mistake. ⌃⌥⌘K checks the selected text in apps that hide text positions; ⌃⌥⌘P pauses.
   Password fields and the apps listed in Settings are never read.
 - **The app** (menu bar › Open myPal): *Mistakes* (your recurring patterns, trends, examples of
   correct use), *Translate*, *Improve*, *Goals* (practice from your own mistakes, spaced review)

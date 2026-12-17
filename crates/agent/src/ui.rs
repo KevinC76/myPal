@@ -74,6 +74,8 @@ struct Agent {
     pinned: bool,
     /// Consecutive ticks without a readable text field; a single AX timeout is not a focus change.
     misses: u32,
+    /// Better-word pairs (`ignore_key`) dismissed this session; never stored (F1-AC12).
+    dismissed_words: HashSet<String>,
 }
 
 thread_local! {
@@ -188,9 +190,43 @@ fn logo() -> Option<Retained<NSImage>> {
     Some(img)
 }
 
+/// Better-word underline: `--color-mauve-strong` in app/src/styles/tokens.css (F9-AC6).
+const MAUVE_STRONG: u32 = 0x9A6A8C;
+
 fn srgb(hex: u32) -> Retained<NSColor> {
     let c = |s: u32| ((hex >> s) & 0xff) as f64 / 255.0;
     NSColor::colorWithSRGBRed_green_blue_alpha(c(16), c(8), c(0), 1.0)
+}
+
+/// Suggestions (a clearer sentence, a better word) are not mistakes: they never enter memory.
+fn remembered(category: &str) -> bool {
+    !matches!(category, "clarity" | "word")
+}
+
+/// A better word the user dismissed is not offered again until the agent restarts (F1-AC12).
+fn keep_word(dismissed: &HashSet<String>, s: &Span) -> bool {
+    s.category != "word" || !dismissed.contains(&mypal_core::ignore_key(&s.original, &s.correction))
+}
+
+/// The suggestion chip's text: the fix, "tab" when Tab would take it, and its place in reading order.
+fn chip_text(span: &Span, is_tab: bool, place: usize, total: usize) -> String {
+    let mut word = match span.category.as_str() {
+        "clarity" => {
+            let preview: String = span.correction.chars().take(36).collect();
+            let more = if span.correction.chars().count() > 36 { "…" } else { "" };
+            format!("Clearer: {preview}{more}")
+        }
+        "word" => format!("Better: {}", span.correction),
+        _ if span.correction.is_empty() => "delete".to_string(),
+        _ => span.correction.clone(),
+    };
+    if is_tab {
+        word.push_str("   tab");
+    }
+    if total > 1 {
+        word.push_str(&format!("   {place}/{total}"));
+    }
+    word
 }
 
 /// Chromium browsers by bundle id prefix (beta and dev channels included). See `ax::wake`.
@@ -325,6 +361,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             asked_trust: false,
             pinned: false,
             misses: 0,
+            dismissed_words: HashSet::new(),
         })
     });
 
@@ -573,7 +610,16 @@ impl Agent {
                 eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|v| v.iter().map(|s| &s.original).collect::<Vec<_>>()));
             }
             let mut spans = res.unwrap_or_default();
-            let suggest = shared.pal.read().await.cfg.suggest_sentences;
+            let (suggest, words) = {
+                let p = shared.pal.read().await;
+                (p.cfg.suggest_sentences, p.cfg.suggest_words)
+            };
+            // Better words go after the check so they never overlap a mistake (F1-AC12).
+            if base.is_none() && words {
+                if let Ok(w) = shared.pal.read().await.better_words(&sentence, &spans).await {
+                    spans.extend(w);
+                }
+            }
             // Also when the check found mistakes: small models flag correct words, so a sentence
             // rarely comes back clean. A fix inside it later drops this suggestion (its text changed).
             if base.is_none() && suggest {
@@ -587,8 +633,8 @@ impl Agent {
     }
 
     fn record(&self, span: &Span, outcome: &str) {
-        if span.category == "clarity" {
-            return; // a clearer sentence is a suggestion, not a mistake to remember
+        if !remembered(&span.category) {
+            return;
         }
         let shared = self.shared.clone();
         let (span, app, outcome) = (span.clone(), self.bundle.clone(), outcome.to_string());
@@ -604,7 +650,7 @@ impl Agent {
             }
             return;
         }
-        for span in r.spans {
+        for span in r.spans.into_iter().filter(|s| keep_word(&self.dismissed_words, s)) {
             let id = self.next_id;
             self.next_id += 1;
             self.marks.push(Mark { id, sentence: r.sentence.clone(), span, base: r.base, rect: None });
@@ -710,12 +756,16 @@ impl Agent {
         }
         let red = NSColor::systemRedColor().colorWithAlphaComponent(0.85);
         let blue = NSColor::systemBlueColor().colorWithAlphaComponent(0.85);
+        let mauve = srgb(MAUVE_STRONG);
         // Chip colours from the app palette: ivory pill, hairline, near-black word.
         let (ivory, rule, ink) = (srgb(0xF9F6EF), srgb(0xDDD6C8), srgb(0x1F1C18));
         self.chips.clear();
         for &(id, x, y, w, is_tab, place) in &lines {
-            let clarity = self.marks.iter().any(|m| m.id == id && m.span.category == "clarity");
-            let color = if clarity { &blue } else { &red };
+            let color = match self.marks.iter().find(|m| m.id == id).map(|m| m.span.category.as_str()) {
+                Some("clarity") => &blue,
+                Some("word") => &mauve,
+                _ => &red,
+            };
             // The overlay of the screen this mark is on.
             let Some(ov) = self.overlays.iter().find(|o| contains(o.frame(), x as f64, y as f64)).or(self.overlays.first()) else { continue };
             let win = ov.frame().origin;
@@ -733,22 +783,7 @@ impl Agent {
                 continue;
             }
             let Some(m) = self.marks.iter().find(|m| m.id == id) else { continue };
-            let mut word = if m.span.category == "clarity" {
-                let preview: String = m.span.correction.chars().take(36).collect();
-                let more = if m.span.correction.chars().count() > 36 { "…" } else { "" };
-                format!("Clearer: {preview}{more}")
-            } else if m.span.correction.is_empty() {
-                "delete".to_string()
-            } else {
-                m.span.correction.clone()
-            };
-            if is_tab {
-                word.push_str("   tab");
-            }
-            let total = chip.map_or(1, |c| c.2);
-            if total > 1 {
-                word.push_str(&format!("   {place}/{total}"));
-            }
+            let word = chip_text(&m.span, is_tab, place, chip.map_or(1, |c| c.2));
             let label = NSTextField::labelWithString(&ns(&word), self.mtm);
             label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
             label.setTextColor(Some(&ink));
@@ -828,6 +863,14 @@ impl Agent {
         if self.rewrites.is_empty() && m.span.category == "clarity" {
             rows.push(label("A clearer sentence", true));
             rows.push(label(&m.span.correction, false));
+            if !m.span.explanation.is_empty() {
+                rows.push(label(&m.span.explanation, false));
+            }
+            buttons.push(button("Use it  (tab)", sel!(accept:), 0));
+            buttons.push(button("Keep mine", sel!(dismiss:), 0));
+        } else if self.rewrites.is_empty() && m.span.category == "word" {
+            rows.push(label("A stronger word", true));
+            rows.push(label(&format!("{}  →  {}", m.span.original, m.span.correction), false));
             if !m.span.explanation.is_empty() {
                 rows.push(label(&m.span.explanation, false));
             }
@@ -931,6 +974,11 @@ impl Agent {
 
     fn dismiss(&mut self) {
         if let Some(m) = self.take_card_mark() {
+            if m.span.category == "word" {
+                // Not stored (F1-AC12), so remembered here for the session: the re-check of an
+                // edited sentence must not offer the same pair again.
+                self.dismissed_words.insert(mypal_core::ignore_key(&m.span.original, &m.span.correction));
+            }
             self.record(&m.span, "dismissed");
         }
         self.hide_card();
@@ -991,3 +1039,47 @@ impl Agent {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(original: &str, correction: &str, category: &str) -> Span {
+        Span {
+            offset: 0,
+            length: original.encode_utf16().count(),
+            original: original.into(),
+            correction: correction.into(),
+            category: category.into(),
+            explanation: String::new(),
+            language: "en".into(),
+            sentence: String::new(),
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn only_mistakes_are_remembered() {
+        assert!(!remembered("word"));
+        assert!(!remembered("clarity"));
+        assert!(remembered("grammar"));
+    }
+
+    #[test]
+    fn chip_texts() {
+        assert_eq!(chip_text(&span("very big", "huge", "word"), true, 1, 2), "Better: huge   tab   1/2");
+        assert_eq!(chip_text(&span("go", "goes", "grammar"), false, 1, 1), "goes");
+        assert_eq!(chip_text(&span("the", "", "grammar"), true, 1, 1), "delete   tab");
+        let long = "a".repeat(40);
+        assert_eq!(chip_text(&span("x", &long, "clarity"), false, 2, 3), format!("Clearer: {}…   2/3", "a".repeat(36)));
+    }
+
+    #[test]
+    fn dismissed_word_pair_stays_hidden() {
+        let mut dismissed = HashSet::new();
+        let w = span("very big", "huge", "word");
+        assert!(keep_word(&dismissed, &w));
+        dismissed.insert(mypal_core::ignore_key("Very big", "Huge"));
+        assert!(!keep_word(&dismissed, &w));
+        assert!(keep_word(&dismissed, &span("very big", "huge", "grammar")), "only better words are filtered here");
+    }
+}

@@ -82,6 +82,68 @@ try {
     const tabbed = await page.locator(`#${id}`).evaluate((e) => e.value ?? e.innerText)
     check(`${name}: Tab fixes it`, tabbed.includes('He goes to work.'), JSON.stringify(tabbed))
   }
+
+  // F1-AC12: better words in the textarea. Judged by mechanics: the wording depends on the model.
+  const f = page.locator('#f')
+  const value = () => f.evaluate((e) => e.value)
+  const waitMark = async (pred, polls = 20) => {
+    for (let i = 0; i < polls; i++) { await sleep(500); const m = (await call('/agent'))?.marks?.find(pred); if (m) return m }
+  }
+  // An empty field, focused anew: the agent forgets what it checked there, so a sentence typed
+  // before is checked again.
+  const fresh = async (s) => {
+    await page.locator('#r').click(); await f.evaluate((e) => { e.value = '' }); await f.click(); await sleep(2500)
+    await page.keyboard.type(s, { delay: 30 })
+  }
+  const last = JSON.stringify(await call('/mistakes?limit=1'))
+  const S1 = 'The new office is very big.'
+  await fresh(S1)
+  const w1 = await waitMark((m) => m.category === 'word')
+  check('word: a better word is marked, with its chip', !!w1?.chip, JSON.stringify(w1 ?? (await call('/agent')).marks))
+  if (w1) {
+    await call('/agent/act', { action: 'tab' }); await sleep(1500)
+    const v = await value()
+    check('word: Tab replaces only that word', v === S1.replace(w1.original, w1.correction), JSON.stringify(v))
+    await sleep(1500)
+    check('word: nothing is stored', JSON.stringify(await call('/mistakes?limit=1')) === last)
+  }
+
+  // Review focus 1: a better word inside a sentence that also has a clearer version.
+  const S3 = 'I think that the new office is very big and really nice for all of us.'
+  await fresh(S3)
+  const w3 = await waitMark((m) => m.category === 'word', 40)
+  if (w3) {
+    const marks = (await call('/agent')).marks
+    const clearer = marks.some((m) => m.category === 'clarity')
+    await call('/agent/act', { action: 'open', index: marks.findIndex((m) => m.category === 'word') }); await sleep(700)
+    await call('/agent/act', { action: 'accept' }); await sleep(1500)
+    const v = await value()
+    check('word in a long sentence: only that word changes', v === S3.replace(w3.original, w3.correction), JSON.stringify(v))
+    check('word in a long sentence: the clearer mark is gone', !(await call('/agent')).marks.some((m) => m.category === 'clarity'),
+      clearer ? '' : '(the model offered no clearer sentence this time)')
+  } else {
+    check('word in a long sentence: a better word is marked', false, JSON.stringify((await call('/agent')).marks))
+  }
+
+  // Review focus 2: a dismissed pair is not offered again this session, also after an edit.
+  await fresh(S1)
+  const w2 = await waitMark((m) => m.category === 'word')
+  if (w2) {
+    const pair = (m) => m.category === 'word' && m.original === w2.original && m.correction === w2.correction
+    await call('/agent/act', { action: 'open', index: (await call('/agent')).marks.findIndex(pair) }); await sleep(700)
+    await call('/agent/act', { action: 'dismiss' }); await sleep(700)
+    const n = (await call('/agent')).checked_sentences
+    await f.evaluate((e) => { const i = e.value.indexOf('new'); e.setSelectionRange(i, i + 3) })
+    await page.keyboard.type('old', { delay: 30 })
+    for (let i = 0; i < 20 && (await call('/agent')).checked_sentences <= n; i++) await sleep(500)
+    await sleep(4000) // the re-check's result
+    const offered = (await call('/words', { text: await value() })).words?.some(pair)
+    check('word: a dismissed pair stays hidden after an edit', !(await call('/agent')).marks.some(pair),
+      offered ? '' : '(the model did not offer that pair again, so this run proves little)')
+    check('word: Dismiss stores nothing', JSON.stringify(await call('/mistakes?limit=1')) === last)
+  } else {
+    check('word: dismiss a better word', false, 'no word mark')
+  }
 } finally {
   agent.kill()
   await browser.close()
