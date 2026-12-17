@@ -87,6 +87,8 @@ struct Agent {
     clip: Option<ax::Element>,
     /// The card in list mode (badge click): the marks it lists, in order. Empty when not listing.
     card_list: Vec<u64>,
+    /// The last settings read: the fallback while the settings are being written.
+    last_settings: (bool, Vec<String>, u64),
 }
 
 thread_local! {
@@ -261,6 +263,44 @@ fn badge_rect(field: CGRect, bounds: CGRect, (w, h): (f64, f64)) -> CGRect {
     CGRect::new(&CGPoint::new(x, y), &CGSize::new(w, h))
 }
 
+/// `read` of the value behind `lock`, kept in `last`; `last` itself while a writer holds the lock.
+/// The main thread never waits for the lock.
+fn read_or_last<L, T: Clone>(lock: &tokio::sync::RwLock<L>, read: impl FnOnce(&L) -> T, last: &mut T) -> T {
+    if let Ok(v) = lock.try_read() {
+        *last = read(&v);
+    }
+    last.clone()
+}
+
+/// A check result still applies: its sentence is still in the field (selection results carry their
+/// own offset). A later result for an edited sentence would mark stale offsets.
+fn current(value: &str, r: &CheckResult) -> bool {
+    r.base.is_some() || value.contains(&r.sentence)
+}
+
+/// The badge for a field (AX top-left coordinates) cut to `clip`, in Cocoa coordinates (bottom-left
+/// origin on the primary screen, `primary_h` high); None when the field is scrolled out of view.
+fn badge_place(field: CGRect, clip: Option<CGRect>, screens: &[NSRect], primary_h: f64, count: usize) -> Option<NSRect> {
+    // The same flip both ways: y' = primary height - y - height.
+    let flip = |x: f64, y: f64, w: f64, h: f64| (x, primary_h - y - h, w, h);
+    let screens: Vec<CGRect> = screens
+        .iter()
+        .map(|f| flip(f.origin.x, f.origin.y, f.size.width, f.size.height))
+        .map(|(x, y, w, h)| CGRect::new(&CGPoint::new(x, y), &CGSize::new(w, h)))
+        .collect();
+    let screen = *screens.iter().find(|s| s.is_intersects(&field)).or(screens.first())?;
+    let bounds = match clip {
+        Some(c) => intersect(screen, c)?,
+        None => screen,
+    };
+    if !field.is_intersects(&bounds) {
+        return None;
+    }
+    let b = badge_rect(field, bounds, badge_size(count));
+    let (x, y, w, h) = flip(b.origin.x, b.origin.y, b.size.width, b.size.height);
+    Some(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)))
+}
+
 /// The overlap of two rects, if they overlap.
 fn intersect(a: CGRect, b: CGRect) -> Option<CGRect> {
     let (x, y) = (a.origin.x.max(b.origin.x), a.origin.y.max(b.origin.y));
@@ -418,6 +458,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             badge: None,
             clip: None,
             card_list: vec![],
+            last_settings: (false, vec![], 800),
         })
     });
 
@@ -471,11 +512,9 @@ fn utf16_slice(s: &str, start: usize, len: usize) -> Option<String> {
 }
 
 impl Agent {
-    fn settings(&self) -> (bool, Vec<String>, u64) {
-        match self.shared.pal.try_read() {
-            Ok(p) => (p.cfg.paused, p.cfg.denylist.clone(), p.cfg.debounce_ms),
-            Err(_) => (false, vec![], 800),
-        }
+    /// Paused, denylist, debounce. While a writer holds the settings, the last ones read.
+    fn settings(&mut self) -> (bool, Vec<String>, u64) {
+        read_or_last(&self.shared.pal, |p| (p.cfg.paused, p.cfg.denylist.clone(), p.cfg.debounce_ms), &mut self.last_settings)
     }
 
     fn tab_accepts(&self) -> bool {
@@ -675,26 +714,37 @@ impl Agent {
             if std::env::var("MYPAL_DEBUG").is_ok() {
                 eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|v| v.iter().map(|s| &s.original).collect::<Vec<_>>()));
             }
-            let mut spans = res.unwrap_or_default();
+            let checked = res.is_ok();
+            let spans = res.unwrap_or_default();
+            // Mistakes show at once; the suggestions below are slower and come as a second result.
+            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence: sentence.clone(), spans: spans.clone(), base });
+            shared.inflight.fetch_sub(1, Ordering::SeqCst);
+            if base.is_some() {
+                return;
+            }
             let (suggest, words) = {
                 let p = shared.pal.read().await;
                 (p.cfg.suggest_sentences, p.cfg.suggest_words)
             };
-            // Better words go after the check so they never overlap a mistake (F1-AC12).
-            if base.is_none() && words {
+            let mut more = vec![];
+            // Better words come from the check's mistakes so they never overlap one (F1-AC12); a
+            // failed check gives none, so no better word can sit on an unseen mistake.
+            if words && checked {
                 if let Ok(w) = shared.pal.read().await.better_words(&sentence, &spans).await {
-                    spans.extend(w);
+                    more.extend(w);
                 }
             }
             // Also when the check found mistakes: small models flag correct words, so a sentence
             // rarely comes back clean. A fix inside it later drops this suggestion (its text changed).
-            if base.is_none() && suggest {
+            if suggest {
                 if let Ok(Some(better)) = shared.pal.read().await.better_sentence(&sentence).await {
-                    spans.push(better);
+                    more.push(better);
                 }
             }
-            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans, base });
-            shared.inflight.fetch_sub(1, Ordering::SeqCst);
+            if !more.is_empty() {
+                // shortcut: a sentence fixed before this arrives gets no suggestions (it is not re-checked).
+                shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans: more, base });
+            }
         });
     }
 
@@ -714,6 +764,11 @@ impl Agent {
             if std::env::var("MYPAL_DEBUG").is_ok() {
                 eprintln!("stale result for {:?} (gen {} != {})", r.sentence, r.gen, self.gen);
             }
+            return;
+        }
+        // Suggestions for a sentence edited meanwhile are dropped. Mistakes still go through
+        // locate_marks, which remembers one the user already fixed exactly as suggested (F1-AC6).
+        if r.spans.iter().all(|s| !remembered(&s.category)) && !current(&self.last_value, &r) {
             return;
         }
         for span in r.spans.into_iter().filter(|s| keep_word(&self.dismissed_words, s)) {
@@ -956,11 +1011,6 @@ impl Agent {
             }
             Retained::into_super(Retained::into_super(l))
         };
-        let button = |title: &str, action: objc2::runtime::Sel, tag: isize| {
-            let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(&self.handler), Some(action), mtm) };
-            b.setTag(tag);
-            Retained::into_super(Retained::into_super(b))
-        };
         let mut rows: Vec<Retained<NSView>> = vec![];
         let mut buttons: Vec<Retained<NSView>> = vec![];
         if self.rewrites.is_empty() && m.span.category == "clarity" {
@@ -969,33 +1019,33 @@ impl Agent {
             if !m.span.explanation.is_empty() {
                 rows.push(label(&m.span.explanation, false));
             }
-            buttons.push(button("Use it  (tab)", sel!(accept:), 0));
-            buttons.push(button("Keep mine", sel!(dismiss:), 0));
+            buttons.push(self.button("Use it  (tab)", sel!(accept:), 0));
+            buttons.push(self.button("Keep mine", sel!(dismiss:), 0));
         } else if self.rewrites.is_empty() && m.span.category == "word" {
             rows.push(label("A stronger word", true));
             rows.push(label(&format!("{}  →  {}", m.span.original, m.span.correction), false));
             if !m.span.explanation.is_empty() {
                 rows.push(label(&m.span.explanation, false));
             }
-            buttons.push(button("Use it  (tab)", sel!(accept:), 0));
-            buttons.push(button("Keep mine", sel!(dismiss:), 0));
+            buttons.push(self.button("Use it  (tab)", sel!(accept:), 0));
+            buttons.push(self.button("Keep mine", sel!(dismiss:), 0));
         } else if self.rewrites.is_empty() {
             rows.push(label(&format!("{}  →  {}", m.span.original, m.span.correction), true));
             if !m.span.explanation.is_empty() {
                 rows.push(label(&m.span.explanation, false));
             }
             rows.push(label(&format!("{} · {}", m.span.category.replace('_', " "), m.span.language), false));
-            buttons.push(button("Accept  (tab)", sel!(accept:), 0));
-            buttons.push(button("Dismiss", sel!(dismiss:), 0));
+            buttons.push(self.button("Accept  (tab)", sel!(accept:), 0));
+            buttons.push(self.button("Dismiss", sel!(dismiss:), 0));
             if m.base.is_none() {
-                buttons.push(button("Improve…", sel!(improve:), 0));
+                buttons.push(self.button("Improve…", sel!(improve:), 0));
             }
         } else {
             rows.push(label("Rewrite the sentence:", true));
             for (i, r) in self.rewrites.iter().enumerate() {
-                buttons.push(button(r, sel!(pick:), i as isize));
+                buttons.push(self.button(r, sel!(pick:), i as isize));
             }
-            buttons.push(button("Cancel", sel!(closeCard:), 0));
+            buttons.push(self.button("Cancel", sel!(closeCard:), 0));
         }
         let anchor = match m.rect {
             Some(r) => NSPoint::new(r.origin.x, r.origin.y - 6.0),
@@ -1039,17 +1089,12 @@ impl Agent {
         let mtm = self.mtm;
         let title = NSTextField::labelWithString(&ns(&format!("myPal  ·  {} suggestion{}", order.len(), if order.len() == 1 { "" } else { "s" })), mtm);
         title.setFont(Some(&NSFont::boldSystemFontOfSize(14.0)));
-        let button = |title: &str, action: objc2::runtime::Sel, tag: isize| {
-            let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(&self.handler), Some(action), mtm) };
-            b.setTag(tag);
-            Retained::into_super(Retained::into_super(b))
-        };
         let mut buttons: Vec<Retained<NSView>> = order
             .iter()
             .enumerate()
-            .filter_map(|(i, id)| self.marks.iter().find(|m| m.id == *id).map(|m| button(&chip_text(&m.span, false, 0, 1), sel!(pick:), i as isize)))
+            .filter_map(|(i, id)| self.marks.iter().find(|m| m.id == *id).map(|m| self.button(&chip_text(&m.span, false, 0, 1), sel!(pick:), i as isize)))
             .collect();
-        buttons.push(button("Close", sel!(closeCard:), 0));
+        buttons.push(self.button("Close", sel!(closeCard:), 0));
         self.card_mark = None;
         self.rewrites.clear();
         self.card_list = order;
@@ -1062,23 +1107,15 @@ impl Agent {
     /// Badge position for the focused field, in Cocoa screen coordinates.
     fn badge_at(&self, el: &ax::Element, count: usize) -> Option<(usize, NSRect)> {
         let field = el.rect().or_else(|| el.frame())?;
-        let h = primary_height(self.mtm);
-        // Screens in AX coordinates (top-left origin on the primary screen).
-        let screens: Vec<CGRect> = NSScreen::screens(self.mtm)
-            .iter()
-            .map(|s| s.frame())
-            .map(|f| CGRect::new(&CGPoint::new(f.origin.x, h - f.origin.y - f.size.height), &CGSize::new(f.size.width, f.size.height)))
-            .collect();
-        let screen = *screens.iter().find(|s| s.is_intersects(&field)).or(screens.first())?;
-        let bounds = match self.clip.as_ref().and_then(|c| c.rect()) {
-            Some(c) => intersect(screen, c)?,
-            None => screen,
-        };
-        if !field.is_intersects(&bounds) {
-            return None; // scrolled out of view
-        }
-        let b = badge_rect(field, bounds, badge_size(count));
-        Some((count, NSRect::new(NSPoint::new(b.origin.x, h - b.origin.y - b.size.height), NSSize::new(b.size.width, b.size.height))))
+        let screens: Vec<NSRect> = NSScreen::screens(self.mtm).iter().map(|s| s.frame()).collect();
+        badge_place(field, self.clip.as_ref().and_then(|c| c.rect()), &screens, primary_height(self.mtm), count).map(|r| (count, r))
+    }
+
+    /// A card button calling `action` on the handler, with `tag` (the list or rewrite index).
+    fn button(&self, title: &str, action: objc2::runtime::Sel, tag: isize) -> Retained<NSView> {
+        let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(&self.handler), Some(action), self.mtm) };
+        b.setTag(tag);
+        Retained::into_super(Retained::into_super(b))
     }
 
     fn hide_card(&mut self) {
@@ -1341,5 +1378,41 @@ mod tests {
         ] {
             assert_eq!(token(name), value, "{name}: overlay #{value:06X}, tokens.css #{:06X}", token(name));
         }
+    }
+
+    #[test]
+    fn badge_lands_on_the_right_screen_in_cocoa_coordinates() {
+        let ns = |x, y, w, h| NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+        // Primary 1440x900; a second display above and to the left (Cocoa origin -1920, 900).
+        let screens = [ns(0.0, 0.0, 1440.0, 900.0), ns(-1920.0, 900.0, 1920.0, 1080.0)];
+        let (w, h) = badge_size(2);
+        let b = badge_place(rect(100.0, 100.0, 400.0, 200.0), None, &screens, 900.0, 2).unwrap();
+        assert_eq!((b.origin.x, b.origin.y, b.size.width, b.size.height), (496.0 - w, 900.0 - 104.0 - h, w, h));
+        // On the second display (top-left y -1080..0 there).
+        let b = badge_place(rect(-1000.0, -800.0, 400.0, 200.0), None, &screens, 900.0, 2).unwrap();
+        assert_eq!((b.origin.x, b.origin.y), (-604.0 - w, 900.0 + 796.0 - h));
+        assert!(contains(screens[1], b.origin.x, b.origin.y) && contains(screens[1], b.origin.x + w - 1.0, b.origin.y + h - 1.0));
+        // Scrolled out of its scroll view: no badge.
+        assert!(badge_place(rect(100.0, 100.0, 400.0, 200.0), Some(rect(0.0, 400.0, 800.0, 300.0)), &screens, 900.0, 2).is_none());
+    }
+
+    #[test]
+    fn a_result_for_a_sentence_no_longer_in_the_field_is_stale() {
+        let r = |sentence: &str, base| CheckResult { gen: 1, sentence: sentence.into(), spans: vec![], base };
+        assert!(current("Hi. She go home.", &r("She go home.", None)));
+        assert!(!current("Hi. She goes home.", &r("She go home.", None)), "fixed in the meantime");
+        assert!(current("", &r("She go home.", Some(4))), "selection hotkey: no sentence to find");
+    }
+
+    #[test]
+    fn settings_fall_back_to_the_last_read() {
+        let lock = tokio::sync::RwLock::new(5u64);
+        let mut last = 1u64;
+        assert_eq!(read_or_last(&lock, |v| *v, &mut last), 5);
+        let held = lock.try_write().unwrap();
+        assert_eq!(read_or_last(&lock, |v| *v, &mut last), 5, "busy lock: the last read, not a default");
+        drop(held);
+        *lock.try_write().unwrap() = 7;
+        assert_eq!(read_or_last(&lock, |v| *v, &mut last), 7);
     }
 }

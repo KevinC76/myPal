@@ -113,11 +113,11 @@ every view against its background in both modes (at least 4.5:1) and the focus r
 Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
 The test results:
 
-- unit and property tests: 24/24, with the properties also run at a million cases each;
-- the CLI-vs-API differential test: 31/31;
+- unit and property tests: 50/50 (2026-12-17), with the properties also run at a million cases each (2026-12-14);
+- the CLI-vs-API differential test: 50/50 (2026-12-17);
 - the UI end-to-end test: 19/19 (2026-12-17, with the brand v2 contrast and layout checks);
 - the stack smoke test: 21/21;
-- the agent end-to-end test in TextEdit;
+- the agent end-to-end test in TextEdit (2026-12-14; its new badge step and the browser test's better-word and badge steps have not run yet);
 - the latest acceptance test by Claude Code: 35 of 43 criteria pass, 8 partial and none failing. The partial ones are model quality: pattern grouping, goal relevance, translation alternatives. Reports are in
 [tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
 install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own

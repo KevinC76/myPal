@@ -150,7 +150,8 @@ try {
   await fresh(S4)
   let ag
   for (let i = 0; i < 40 && !ag?.badge; i++) { await sleep(500); ag = await call('/agent') }
-  await sleep(1000); ag = await call('/agent') // marks of one sentence arrive together; let a late tick settle
+  // Mistakes come first, suggestions (better words, clearer sentence) later: wait until the count holds for 3 s.
+  for (let i = 0, n = -1, same = 0; i < 40 && same < 6; i++) { await sleep(500); ag = await call('/agent'); same = ag.marks.length === n ? same + 1 : 0; n = ag.marks.length }
   const count = ag.marks.length
   check('badge: shows the number of suggestions', ag.badge?.count === count && count >= 1, JSON.stringify({ badge: ag.badge, marks: count }))
   if (ag.badge) {
