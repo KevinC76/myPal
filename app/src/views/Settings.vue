@@ -158,6 +158,11 @@ async function deleteAll() {
           <input type="checkbox" name="suggest_sentences" :checked="cfg.suggest_sentences" @change="save({ suggest_sentences: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
           <span>Suggest a clearer version of sentences that have no mistakes</span>
         </label>
+        <!-- shortcut: an agent without the suggest_words setting (before F1-AC12) shows it on and locked; drop the guard once every agent has it -->
+        <label class="check">
+          <input type="checkbox" name="suggest_words" :checked="cfg.suggest_words !== false" :disabled="cfg.suggest_words === undefined" @change="save({ suggest_words: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
+          <span>Suggest stronger words for correct but weak ones</span>
+        </label>
         <label class="check">
           <input type="checkbox" name="tab_accepts" :checked="cfg.tab_accepts" @change="save({ tab_accepts: String(($event.target as HTMLInputElement).checked) }, 'Saved')" />
           <span>Tab accepts the suggestion next to the cursor</span>

@@ -210,6 +210,25 @@ try {
     await page.goto(`${BASE}/#/settings`)
     expect(await link.getAttribute('aria-current') === 'page', 'Settings link not current on #/settings')
   })
+  await step('settings: stronger words toggle persists', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    await page.locator('section.setting').first().waitFor()
+    const box = page.locator('input[name="suggest_words"]')
+    expect(await box.count() === 1, 'no suggest_words checkbox')
+    if (!('suggest_words' in cfg0)) {
+      expect(await box.isChecked(), 'absent setting not shown as on')
+      return console.log('      (the backend has no suggest_words yet: persistence skipped)')
+    }
+    await box.setChecked(false)
+    await page.waitForTimeout(600)
+    await page.reload()
+    await box.waitFor()
+    expect(!(await box.isChecked()), 'unchecked box came back checked')
+    expect((await api('/config')).suggest_words === false, 'not saved')
+    await box.setChecked(cfg0.suggest_words)
+    await page.waitForTimeout(600)
+    expect((await api('/config')).suggest_words === cfg0.suggest_words, 'not restored')
+  })
   await step('settings: one item per row', async () => {
     await page.goto(`${BASE}/#/settings`)
     await page.locator('section.setting').first().waitFor()

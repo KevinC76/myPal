@@ -57,7 +57,9 @@ Without a provider Meridian answers from its mock provider and the app shows **d
   Password fields and the apps listed in Settings are never read.
 - **The app** (menu bar › Open myPal): *Mistakes* (your recurring patterns, trends, examples of
   correct use), *Translate*, *Improve*, *Goals* (practice from your own mistakes, spaced review)
-  and *Settings* (connection, languages, categories, apps never read, export, import, delete).
+  and *Settings*, the last item of the sidebar (connection, languages, categories, clearer
+  sentences, stronger words for correct but weak ones, Tab accepts, apps never read, export, import,
+  delete).
 - **The CLI**, for scripts: `target/debug/mypal --help`. Every command prints JSON, e.g.
   `mypal check "She go home." --record accepted`, `mypal patterns --days 30`,
   `mypal translate "Selamat pagi" --to en`.
