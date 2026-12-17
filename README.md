@@ -118,12 +118,12 @@ every text in every view against its background in each theme (at least 4.5:1) a
 Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
 The test results:
 
-- unit and property tests: 50/50 (2026-12-17), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
+- unit and property tests: 52/52 (2026-12-17), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
 - the CLI-vs-API differential test: 50/50 (2026-12-17, also with Gemini);
 - the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks);
 - the stack smoke test: 21/21 (2026-12-17);
 - the agent end-to-end test in TextEdit: 18/18 (2026-12-17, with the badge step; the `have -> has` pattern unsuppressed for the run);
-- the agent in Chrome: 29 of 31 steps pass (2026-12-17). Two fail on agent defects: a sentence typed again in the same field is not checked again, and the badge state is not updated when focus leaves the field;
+- the agent in Chrome: 30/30 (2026-12-17, after fixing the two defects QA found: a sentence typed again in the same field was not checked again, and the badge state was not updated when focus left the field);
 - the latest acceptance test by Claude Code (run 7, 2026-12-17, Gemini): 46 of 55 criteria pass, 0 partial, 3 failing (those two browser steps and that suite's exit), 6 not exercised. QA verdict: `tests/results/qa-2026-12-17.md`. Reports are in
 [tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
 install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
