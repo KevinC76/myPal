@@ -123,7 +123,8 @@ The test results:
 - the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks);
 - the stack smoke test: 21/21 (2026-12-17);
 - the agent end-to-end test in TextEdit: 18/18 (2026-12-17, with the badge step; the `have -> has` pattern unsuppressed for the run);
-- the agent in Chrome: 30/30 (2026-12-17, after fixing the two defects QA found: a sentence typed again in the same field was not checked again, and the badge state was not updated when focus left the field);
+- the agent in Chrome: 30/30 (2026-12-17, after fixing the two defects QA found: a sentence typed again in the same field was not checked again, and the badge state was not updated when focus left the field); 32/32 in QA's final pass on the merged branch, with the `have -> has` pattern unsuppressed for the run;
+- the overlay seen on screen (QA final pass, TextEdit): red, mauve and blue underlines, the canvas chip and the pink badge;
 - the latest acceptance test by Claude Code (run 7, 2026-12-17, Gemini): 46 of 55 criteria pass, 0 partial, 3 failing (those two browser steps and that suite's exit), 6 not exercised. QA verdict: `tests/results/qa-2026-12-17.md`. Reports are in
 [tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
 install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
