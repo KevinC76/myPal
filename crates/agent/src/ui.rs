@@ -927,16 +927,18 @@ impl Agent {
             }
         }
         for &(id, x, y, w, is_tab, place) in &lines {
-            let color = match self.marks.iter().find(|m| m.id == id).map(|m| m.span.category.as_str()) {
-                Some("clarity") => &blue,
-                Some("word") => &mauve,
-                _ => &red,
+            // A clearer sentence covers the words inside it: its line sits 3 px lower so their red
+            // and mauve lines stay visible above it.
+            let (color, drop) = match self.marks.iter().find(|m| m.id == id).map(|m| m.span.category.as_str()) {
+                Some("clarity") => (&blue, 3.0),
+                Some("word") => (&mauve, 0.0),
+                _ => (&red, 0.0),
             };
             // The overlay of the screen this mark is on.
             let Some(ov) = self.overlays.iter().find(|o| contains(o.frame(), x as f64, y as f64)).or(self.overlays.first()) else { continue };
             let win = ov.frame().origin;
             let Some(view) = ov.contentView() else { continue };
-            let frame = NSRect::new(NSPoint::new(x as f64 - win.x, y as f64 - win.y - 1.0), NSSize::new(w as f64, 2.0));
+            let frame = NSRect::new(NSPoint::new(x as f64 - win.x, y as f64 - win.y - 1.0 - drop), NSSize::new(w as f64, 2.0));
             let line = NSBox::initWithFrame(self.mtm.alloc(), frame);
             line.setBoxType(NSBoxType::Custom);
             line.setTitlePosition(NSTitlePosition::NoTitle);
