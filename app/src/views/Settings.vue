@@ -114,6 +114,7 @@ async function deleteAll() {
           <input id="m-r" type="radio" name="mode" value="remote" :checked="cfg.mode === 'remote'" @change="save({ mode: 'remote' }, 'Switched to another host')" />
           <label for="m-r">Another host</label>
         </fieldset>
+        <p class="muted small">Switching hosts keeps your data where it is. Export here, then import on the other host.</p>
         <form class="form" @submit.prevent="save({ meridian_url: cfg.meridian_url, chirondb_url: cfg.chirondb_url }, 'Endpoints saved')">
           <label class="field"><span>Meridian</span><input v-model="cfg.meridian_url" name="meridian_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
           <label class="field"><span>ChironDB</span><input v-model="cfg.chirondb_url" name="chirondb_url" type="url" autocomplete="off" :readonly="cfg.mode === 'bundled'" /></label>
@@ -122,16 +123,22 @@ async function deleteAll() {
             <button type="button" class="btn" :disabled="setting" :aria-busy="setting" @click="setup">{{ setting ? 'Connecting' : status?.meridian_key ? 'Check connection' : 'Set up myPal' }}</button>
           </div>
           <p class="helper small" role="status">{{ setupResult }}</p>
-          <p class="muted small">Switching hosts keeps your data where it is. Export here, then import on the other host.</p>
         </form>
       </section>
 
       <section class="setting" aria-labelledby="s-ax">
         <h2 id="s-ax" class="label">Reading what you type</h2>
-        <p v-if="agent?.headless" class="small"><span class="tag tag--out">off</span> The agent is running without its menu-bar part (headless), so it does not read other apps. Start it normally to check as you write.</p>
-        <p v-else-if="agent?.trusted" class="small"><span class="tag tag--in">allowed</span> myPal can read the text field you are typing in. Password fields and the apps below are never read.</p>
+        <template v-if="agent?.headless">
+          <span class="tag tag--out">off</span>
+          <p class="small">The agent is running without its menu-bar part (headless), so it does not read other apps. Start it normally to check as you write.</p>
+        </template>
+        <template v-else-if="agent?.trusted">
+          <span class="tag tag--in">allowed</span>
+          <p class="small">myPal can read the text field you are typing in. Password fields and the apps below are never read.</p>
+        </template>
         <div v-else class="stack-s">
-          <p class="small"><span class="tag tag--out">not allowed yet</span> To check your writing in other apps, myPal needs Accessibility access.</p>
+          <span class="tag tag--out">not allowed yet</span>
+          <p class="small">To check your writing in other apps, myPal needs Accessibility access.</p>
           <ol class="steps small">
             <li>Open System Settings, then Privacy and Security, then Accessibility.</li>
             <li>Turn on myPal (add it with the plus button if it is not listed).</li>

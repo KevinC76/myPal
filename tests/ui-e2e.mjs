@@ -203,10 +203,11 @@ try {
     await page.setViewportSize({ width: 800, height: 800 })
     const last = await page.evaluate(() => {
       const r = [...document.querySelectorAll('.side a')].map((a) => a.getBoundingClientRect())
-      return r.at(-1).left >= Math.max(...r.slice(0, -1).map((x) => x.right)) && Math.abs(r.at(-1).top - r[1].top) < 2
+      // Last in the row and right after Goals, not pushed to the far end where it would read as the old gear.
+      return r.at(-1).left >= Math.max(...r.slice(0, -1).map((x) => x.right)) && r.at(-1).left - r.at(-2).right <= 24 && Math.abs(r.at(-1).top - r[1].top) < 2
     })
     await page.setViewportSize({ width: 1280, height: 800 })
-    expect(last, 'Settings is not the last item of the narrow bar')
+    expect(last, 'Settings is not the last item of the narrow bar, right after Goals')
     await page.goto(`${BASE}/#/settings`)
     expect(await link.getAttribute('aria-current') === 'page', 'Settings link not current on #/settings')
   })
@@ -230,9 +231,9 @@ try {
     await page.goto(`${BASE}/#/settings`)
     await page.locator('section.setting').first().waitFor()
     const fails = await page.evaluate(() => [...document.querySelectorAll('section.setting')].flatMap((sec) => {
-      const sel = 'h2, dl > div, fieldset, label.field, label.check, button, label.btn'
-      // Leaves only: a fieldset of checkboxes is checked through its checkboxes.
-      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !el.querySelector(sel))
+      const sel = 'h2, dl > div, fieldset, label.field, label.check, button, label.btn, p, .tag'
+      // A fieldset of checkboxes is checked through its checkboxes; a tag inside its sentence counts as sharing its row.
+      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !(el.matches('fieldset') && el.querySelector(sel)))
       const out = []
       items.forEach((el, i) => {
         const prev = items[i - 1]
