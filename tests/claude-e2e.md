@@ -33,6 +33,12 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
 - F1 sentence suggestions: `mypal suggest` on a wordy sentence of 8+ words returns a shorter
   sentence with the same meaning and language (English and Indonesian), and on a clear sentence
   returns null; `POST /api/suggest` agrees with the CLI.
+- F1 pal badge (F1-AC13), in the browser and agent e2e runs: `GET /api/agent` has `badge`
+  (`{count, rect}` while the focused field has suggestions, null at 0) and `card_list` (chip texts
+  of the listed suggestions while the list is open); `POST /api/agent/act {"action":"badge"}` opens
+  the list and `{"action":"pick","index":i}` accepts entry i. `node tests/browser-e2e.mjs` covers the
+  count, the place at the textarea's top right, the list, a pick, focus kept, a window move and
+  hidden at 0; better-word marks there must not be stored (`mypal mistakes --limit 1` unchanged).
 - F1 better words (F1-AC12): `mypal words "The new office is very big."` returns
   `{"words": [...]}` with spans of category `word` whose offset/length (UTF-16) point at `original`,
   at most 3 per sentence, none overlapping a mistake span from `mypal check` on the same text, and

@@ -144,6 +144,52 @@ try {
   } else {
     check('word: dismiss a better word', false, 'no word mark')
   }
+
+  // F1-AC13: the pal badge on the textarea: count, place, list, pick, window move, hidden at 0.
+  const S4 = 'He have two cat.'
+  await fresh(S4)
+  let ag
+  for (let i = 0; i < 40 && !ag?.badge; i++) { await sleep(500); ag = await call('/agent') }
+  await sleep(1000); ag = await call('/agent') // marks of one sentence arrive together; let a late tick settle
+  const count = ag.marks.length
+  check('badge: shows the number of suggestions', ag.badge?.count === count && count >= 1, JSON.stringify({ badge: ag.badge, marks: count }))
+  if (ag.badge) {
+    // The textarea's frame in the agent's screen coordinates (Cocoa: bottom-left origin).
+    const fr = await f.evaluate((e) => {
+      const r = e.getBoundingClientRect(), left = screenX + (outerWidth - innerWidth) / 2 + r.x
+      const top = screen.height - (screenY + outerHeight - innerHeight + r.y)
+      return { left, right: left + r.width, top, bottom: top - r.height }
+    })
+    const [x, y, w, h] = ag.badge.rect
+    const ok = x >= fr.left - 2 && x + w <= fr.right + 2 && y + h <= fr.top + 2 && y >= fr.bottom - 2 && fr.right - (x + w) <= 8 && fr.top - (y + h) <= 8
+    check('badge: inside the textarea, at its top right', ok, JSON.stringify({ badge: ag.badge.rect, field: fr }))
+
+    await call('/agent/act', { action: 'badge' }); await sleep(700)
+    const list = (await call('/agent')).card_list ?? []
+    check('badge: the card lists every suggestion', list.length === count, JSON.stringify(list))
+    // The list holds chip texts in reading order; a word fix's chip text is its correction.
+    const picked = ag.marks.find((m) => m.original === 'cat') ?? ag.marks.find((m) => m.category !== 'clarity' && m.correction)
+    await call('/agent/act', { action: 'pick', index: list.indexOf(picked?.category === 'word' ? `Better: ${picked.correction}` : picked?.correction) }); await sleep(1500)
+    const v = await value(), after = await call('/agent')
+    check('badge: picking one accepts it', v.includes(picked.correction) && v !== S4, JSON.stringify({ v, picked }))
+    check('badge: the count goes down', (after.badge?.count ?? 0) === count - 1, JSON.stringify(after.badge))
+    check('badge: the field keeps focus', await page.evaluate(() => document.activeElement?.id === 'f'))
+
+    if (after.badge) {
+      const cdp = await browser.newCDPSession(page)
+      const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget')
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: bounds.left + 120 } })
+      let moved
+      for (let i = 0; i < 10; i++) { await sleep(100); moved = (await call('/agent')).badge; if (moved && Math.abs(moved.rect[0] - after.badge.rect[0] - 120) <= 2) break }
+      check('badge: follows a window move within a second', moved && Math.abs(moved.rect[0] - after.badge.rect[0] - 120) <= 2, JSON.stringify({ before: after.badge.rect, after: moved?.rect }))
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: bounds.left } }); await sleep(700)
+      for (let i = 0; i < 5 && (await call('/agent')).badge; i++) {
+        await call('/agent/act', { action: 'badge' }); await sleep(500)
+        await call('/agent/act', { action: 'pick', index: 0 }); await sleep(1500)
+      }
+    }
+    check('badge: hidden at 0', (await call('/agent')).badge === null, JSON.stringify((await call('/agent')).badge))
+  }
 } finally {
   agent.kill()
   await browser.close()

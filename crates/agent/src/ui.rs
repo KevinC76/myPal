@@ -18,6 +18,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use core_graphics::event::{CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField};
 use tokio::runtime::Handle;
 
@@ -32,6 +33,9 @@ struct Mark {
     /// Text rect in Cocoa screen coordinates, for drawing and hit-testing.
     rect: Option<NSRect>,
 }
+
+/// One drawn underline: mark id, x, y, width, Tab target, chip place (0: no chip).
+type Line = (u64, i64, i64, i64, bool, usize);
 
 struct Agent {
     mtm: MainThreadMarker,
@@ -56,7 +60,8 @@ struct Agent {
     checked: HashSet<String>,
     marks: Vec<Mark>,
     next_id: u64,
-    drawn: Vec<(u64, i64, i64, i64, bool, usize)>,
+    /// What the overlay shows now: underlines (id, x, y, width, tab, chip place) and the badge.
+    drawn: (Vec<Line>, Option<(usize, i64, i64)>),
     /// The one suggestion chip: the mark nearest the caret, its place in reading order and the
     /// count. Moving the caret (arrow keys, clicks) moves the chip; Tab takes it.
     chip: Option<(u64, usize, usize)>,
@@ -76,6 +81,12 @@ struct Agent {
     misses: u32,
     /// Better-word pairs (`ignore_key`) dismissed this session; never stored (F1-AC12).
     dismissed_words: HashSet<String>,
+    /// The pal badge (F1-AC13): count and rect in Cocoa screen coordinates; None when hidden.
+    badge: Option<(usize, NSRect)>,
+    /// The field's scroll view or page, which cuts its visible part (looked up once per field).
+    clip: Option<ax::Element>,
+    /// The card in list mode (badge click): the marks it lists, in order. Empty when not listing.
+    card_list: Vec<u64>,
 }
 
 thread_local! {
@@ -192,6 +203,8 @@ fn logo() -> Option<Retained<NSImage>> {
 
 /// Better-word underline: `--color-mauve-strong` in app/src/styles/tokens.css (F9-AC6).
 const MAUVE_STRONG: u32 = 0x9A6A8C;
+/// Pal badge fill: `--color-pop` in app/src/styles/tokens.css (F9-AC6).
+const PINK: u32 = 0xF8BED7;
 
 fn srgb(hex: u32) -> Retained<NSColor> {
     let c = |s: u32| ((hex >> s) & 0xff) as f64 / 255.0;
@@ -227,6 +240,38 @@ fn chip_text(span: &Span, is_tab: bool, place: usize, total: usize) -> String {
         word.push_str(&format!("   {place}/{total}"));
     }
     word
+}
+
+/// Where the pal badge goes (F1-AC13), top-left coordinates: inside the top-right corner of the
+/// field, kept within `bounds` (the screen, cut to the field's scroll view when it has one).
+fn badge_rect(field: CGRect, bounds: CGRect, (w, h): (f64, f64)) -> CGRect {
+    let inset = if field.size.width >= w + 8.0 && field.size.height >= h + 8.0 { 4.0 } else { 0.0 };
+    let right = (field.origin.x + field.size.width).min(bounds.origin.x + bounds.size.width) - inset;
+    let top = field.origin.y.max(bounds.origin.y) + inset;
+    let x = (right - w).max(bounds.origin.x);
+    let y = top.min(bounds.origin.y + bounds.size.height - h);
+    CGRect::new(&CGPoint::new(x, y), &CGSize::new(w, h))
+}
+
+/// The overlap of two rects, if they overlap.
+fn intersect(a: CGRect, b: CGRect) -> Option<CGRect> {
+    let (x, y) = (a.origin.x.max(b.origin.x), a.origin.y.max(b.origin.y));
+    let (r, btm) = ((a.origin.x + a.size.width).min(b.origin.x + b.size.width), (a.origin.y + a.size.height).min(b.origin.y + b.size.height));
+    (r > x && btm > y).then(|| CGRect::new(&CGPoint::new(x, y), &CGSize::new(r - x, btm - y)))
+}
+
+/// The badge pill: logo and count.
+fn badge_size(count: usize) -> (f64, f64) {
+    (34.0 + 8.0 * count.to_string().len() as f64, 20.0)
+}
+
+/// Marks still in the field's text, in reading order: the chip's place, the badge's count and the
+/// card's list. Selection-hotkey marks have no place in the field.
+fn reading_order(marks: &[Mark], value: &str) -> Vec<u64> {
+    let mut order: Vec<(isize, u64)> =
+        marks.iter().filter(|m| m.base.is_none()).filter_map(|m| Agent::range_of(m, value).map(|r| (r.location, m.id))).collect();
+    order.sort();
+    order.into_iter().map(|(_, id)| id).collect()
 }
 
 /// Chromium browsers by bundle id prefix (beta and dev channels included). See `ax::wake`.
@@ -350,7 +395,7 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             checked: HashSet::new(),
             marks: vec![],
             next_id: 1,
-            drawn: vec![],
+            drawn: Default::default(),
             tab_id: None,
             chip: None,
             tap: make_tap(),
@@ -362,6 +407,9 @@ pub fn run(shared: Arc<Shared>, rt: Handle) {
             pinned: false,
             misses: 0,
             dismissed_words: HashSet::new(),
+            badge: None,
+            clip: None,
+            card_list: vec![],
         })
     });
 
@@ -495,6 +543,10 @@ impl Agent {
                 "dismiss" => self.dismiss(),
                 "improve" => self.improve(),
                 "pick" => self.pick(i as isize),
+                "badge" => {
+                    self.show_list();
+                    self.pinned = !self.card_list.is_empty();
+                }
                 _ => self.hide_card(),
             }
         }
@@ -541,6 +593,7 @@ impl Agent {
             // Text already in the field is not sent: only what the user writes now (privacy rules).
             self.checked = text::sentences(&value).into_iter().map(|(_, s)| s.to_string()).collect();
             self.element = Some(el.clone());
+            self.clip = el.clip();
             self.bundle = bundle;
             self.gen += 1;
             self.last_value = value.clone();
@@ -559,12 +612,15 @@ impl Agent {
         let caret = el.caret(&value);
         self.tab_id = if self.tab_accepts() { self.nearest(&value, caret, TAB_REACH) } else { None };
         // One chip only, on the mark nearest the caret, numbered in reading order.
-        self.chip = self.nearest(&value, caret, isize::MAX).map(|id| {
-            let mut order: Vec<(isize, u64)> =
-                self.marks.iter().filter_map(|m| Self::range_of(m, &value).map(|r| (r.location, m.id))).collect();
-            order.sort();
-            (id, order.iter().position(|&(_, i)| i == id).map_or(1, |p| p + 1), order.len())
-        });
+        let order = reading_order(&self.marks, &value);
+        self.chip = self
+            .nearest(&value, caret, isize::MAX)
+            .map(|id| (id, order.iter().position(|&i| i == id).map_or(1, |p| p + 1), order.len()));
+        self.badge = if order.is_empty() { None } else { self.badge_at(&el, order.len()) };
+        // An open list follows the marks: one accepted, typed over or newly found.
+        if !self.card_list.is_empty() && self.card_list != order {
+            self.show_list();
+        }
         let idle = self.last_change.elapsed() >= Duration::from_millis(debounce);
         if idle && self.shared.inflight.load(Ordering::SeqCst) == 0 {
             let fresh: Vec<String> = text::sentences(&value)
@@ -596,7 +652,9 @@ impl Agent {
         self.shared.ui.lock().unwrap().agent = serde_json::json!({
             "trusted": true, "watching": watching, "app": self.bundle,
             "checked_sentences": self.checked.len(), "marks": marks,
-            "card_open": self.card_mark.is_some(), "rewrites": self.rewrites,
+            "card_open": self.card_mark.is_some() || !self.card_list.is_empty(), "rewrites": self.rewrites,
+            "badge": self.badge.map(|(count, r)| serde_json::json!({"count": count, "rect": [r.origin.x, r.origin.y, r.size.width, r.size.height]})),
+            "card_list": self.card_list.iter().filter_map(|id| self.marks.iter().find(|m| m.id == *id)).map(|m| chip_text(&m.span, false, 0, 1)).collect::<Vec<_>>(),
         });
     }
 
@@ -722,13 +780,15 @@ impl Agent {
         // Marks left unanswered are not remembered: ignoring an underline is not confirming a mistake.
         self.marks.clear();
         self.element = None;
+        self.clip = None;
+        self.badge = None;
         self.hide_card();
         self.draw();
     }
 
     fn draw(&mut self) {
         let chip = self.chip;
-        let lines: Vec<(u64, i64, i64, i64, bool, usize)> = self
+        let lines: Vec<Line> = self
             .marks
             .iter()
             .filter_map(|m| {
@@ -744,9 +804,10 @@ impl Agent {
                 w.orderOut(None);
             }
             self.overlays = make_overlays(self.mtm);
-            self.drawn.clear();
+            self.drawn = Default::default();
         }
-        if lines == self.drawn {
+        let badge = self.badge.map(|(n, r)| (n, r.origin.x as i64, r.origin.y as i64));
+        if (&lines, badge) == (&self.drawn.0, self.drawn.1) {
             return;
         }
         for w in &self.overlays {
@@ -759,7 +820,36 @@ impl Agent {
         let mauve = srgb(MAUVE_STRONG);
         // Chip colours from the app palette: ivory pill, hairline, near-black word.
         let (ivory, rule, ink) = (srgb(0xF9F6EF), srgb(0xDDD6C8), srgb(0x1F1C18));
+        let pink = srgb(PINK);
         self.chips.clear();
+        // The pal badge: logo and count at the field's top-right corner (F1-AC13).
+        if let Some((count, r)) = self.badge {
+            if let Some(ov) = self.overlays.iter().find(|o| contains(o.frame(), r.origin.x, r.origin.y)).or(self.overlays.first()) {
+                let win = ov.frame().origin;
+                if let Some(view) = ov.contentView() {
+                    let (pad, icon) = (6.0, 14.0);
+                    let pill = NSBox::initWithFrame(self.mtm.alloc(), NSRect::new(NSPoint::new(r.origin.x - win.x, r.origin.y - win.y), r.size));
+                    pill.setBoxType(NSBoxType::Custom);
+                    pill.setTitlePosition(NSTitlePosition::NoTitle);
+                    pill.setCornerRadius(r.size.height / 2.0);
+                    pill.setBorderWidth(0.0);
+                    pill.setFillColor(&pink);
+                    view.addSubview(&pill);
+                    if let Some(logo) = &self.logo {
+                        let iv = NSImageView::imageViewWithImage(logo, self.mtm);
+                        iv.setFrame(NSRect::new(NSPoint::new(r.origin.x + pad - win.x, r.origin.y + (r.size.height - icon) / 2.0 - win.y), NSSize::new(icon, icon)));
+                        view.addSubview(&iv);
+                    }
+                    let label = NSTextField::labelWithString(&ns(&count.to_string()), self.mtm);
+                    label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
+                    label.setTextColor(Some(&ink));
+                    let ls = label.fittingSize();
+                    let lx = r.origin.x + pad + icon + (r.size.width - pad - icon - ls.width) / 2.0;
+                    label.setFrame(NSRect::new(NSPoint::new(lx - win.x, r.origin.y + (r.size.height - ls.height) / 2.0 - win.y), ls));
+                    view.addSubview(&label);
+                }
+            }
+        }
         for &(id, x, y, w, is_tab, place) in &lines {
             let color = match self.marks.iter().find(|m| m.id == id).map(|m| m.span.category.as_str()) {
                 Some("clarity") => &blue,
@@ -808,7 +898,7 @@ impl Agent {
             view.addSubview(&label);
             self.chips.push((id, NSRect::new(NSPoint::new(cx, cy), NSSize::new(cw, h))));
         }
-        self.drawn = lines;
+        self.drawn = (lines, badge);
     }
 
     fn on_click(&mut self, p: NSPoint) {
@@ -817,6 +907,11 @@ impl Agent {
         }
         // A click on a suggestion chip takes the suggestion at once.
         let inside = |r: &NSRect| p.x >= r.origin.x && p.x <= r.origin.x + r.size.width && p.y >= r.origin.y && p.y <= r.origin.y + r.size.height;
+        // The badge lists every suggestion in the card; the click itself still reaches the field.
+        if self.badge.is_some_and(|(_, r)| inside(&r)) {
+            self.show_list();
+            return;
+        }
         if let Some(&(id, _)) = self.chips.iter().find(|(_, r)| inside(r)) {
             self.card_mark = Some(id);
             self.accept();
@@ -894,12 +989,23 @@ impl Agent {
             }
             buttons.push(button("Cancel", sel!(closeCard:), 0));
         }
+        let anchor = match m.rect {
+            Some(r) => NSPoint::new(r.origin.x, r.origin.y - 6.0),
+            None => {
+                let p = NSEvent::mouseLocation();
+                NSPoint::new(p.x, p.y - 12.0)
+            }
+        };
+        self.card_list.clear();
+        self.present(rows, buttons, !self.rewrites.is_empty(), anchor);
+    }
+
+    /// Lay out the card (text rows, then a row or column of buttons) and show it at `anchor` (its
+    /// top-left corner), without taking focus.
+    fn present(&self, mut rows: Vec<Retained<NSView>>, buttons: Vec<Retained<NSView>>, column: bool, anchor: NSPoint) {
+        let mtm = self.mtm;
         let brow = NSStackView::stackViewWithViews(&NSArray::from_retained_slice(&buttons), mtm);
-        brow.setOrientation(if self.rewrites.is_empty() {
-            NSUserInterfaceLayoutOrientation::Horizontal
-        } else {
-            NSUserInterfaceLayoutOrientation::Vertical
-        });
+        brow.setOrientation(if column { NSUserInterfaceLayoutOrientation::Vertical } else { NSUserInterfaceLayoutOrientation::Horizontal });
         brow.setAlignment(NSLayoutAttribute::Leading);
         rows.push(Retained::into_super(brow));
         let stack = NSStackView::stackViewWithViews(&NSArray::from_retained_slice(&rows), mtm);
@@ -910,20 +1016,67 @@ impl Agent {
         let size = stack.fittingSize();
         self.card.setContentView(Some(&stack));
         self.card.setContentSize(size);
-        let anchor = match m.rect {
-            Some(r) => NSPoint::new(r.origin.x, r.origin.y - 6.0),
-            None => {
-                let p = NSEvent::mouseLocation();
-                NSPoint::new(p.x, p.y - 12.0)
-            }
-        };
         self.card.setFrameTopLeftPoint(anchor);
         self.card.orderFrontRegardless();
+    }
+
+    /// The card in list mode (F1-AC13): every suggestion of the field in reading order, each a
+    /// button with its chip text; picking one accepts it. Closes when none is left.
+    fn show_list(&mut self) {
+        let (Some(el), Some((_, badge))) = (self.element.clone(), self.badge) else { return self.hide_card() };
+        let order = reading_order(&self.marks, &el.text());
+        if order.is_empty() {
+            return self.hide_card();
+        }
+        let mtm = self.mtm;
+        let title = NSTextField::labelWithString(&ns(&format!("myPal  ·  {} suggestion{}", order.len(), if order.len() == 1 { "" } else { "s" })), mtm);
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(14.0)));
+        let button = |title: &str, action: objc2::runtime::Sel, tag: isize| {
+            let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(&self.handler), Some(action), mtm) };
+            b.setTag(tag);
+            Retained::into_super(Retained::into_super(b))
+        };
+        let mut buttons: Vec<Retained<NSView>> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| self.marks.iter().find(|m| m.id == *id).map(|m| button(&chip_text(&m.span, false, 0, 1), sel!(pick:), i as isize)))
+            .collect();
+        buttons.push(button("Close", sel!(closeCard:), 0));
+        self.card_mark = None;
+        self.rewrites.clear();
+        self.card_list = order;
+        // Under the badge, right edges aligned, so the list stays next to the field.
+        self.present(vec![Retained::into_super(Retained::into_super(title))], buttons, true, NSPoint::new(badge.origin.x, badge.origin.y - 6.0));
+        let w = self.card.frame().size.width;
+        self.card.setFrameTopLeftPoint(NSPoint::new(badge.origin.x + badge.size.width - w, badge.origin.y - 6.0));
+    }
+
+    /// Badge position for the focused field, in Cocoa screen coordinates.
+    fn badge_at(&self, el: &ax::Element, count: usize) -> Option<(usize, NSRect)> {
+        let field = el.rect().or_else(|| el.frame())?;
+        let h = primary_height(self.mtm);
+        // Screens in AX coordinates (top-left origin on the primary screen).
+        let screens: Vec<CGRect> = NSScreen::screens(self.mtm)
+            .iter()
+            .map(|s| s.frame())
+            .map(|f| CGRect::new(&CGPoint::new(f.origin.x, h - f.origin.y - f.size.height), &CGSize::new(f.size.width, f.size.height)))
+            .collect();
+        let screen = *screens.iter().find(|s| s.is_intersects(&field)).or(screens.first())?;
+        let bounds = match self.clip.as_ref().and_then(|c| c.rect()) {
+            Some(c) => intersect(screen, c)?,
+            None => screen,
+        };
+        if !field.is_intersects(&bounds) {
+            return None; // scrolled out of view
+        }
+        let b = badge_rect(field, bounds, badge_size(count));
+        Some((count, NSRect::new(NSPoint::new(b.origin.x, h - b.origin.y - b.size.height), NSSize::new(b.size.width, b.size.height))))
     }
 
     fn hide_card(&mut self) {
         self.pinned = false;
         self.card_mark = None;
+        self.card_list.clear();
         self.rewrites.clear();
         self.card.orderOut(None);
     }
@@ -998,6 +1151,16 @@ impl Agent {
 
     /// Replace the whole sentence with the chosen rewrite (F4-AC3).
     fn pick(&mut self, i: isize) {
+        if !self.card_list.is_empty() {
+            // List mode: accept that suggestion exactly as Accept would, then list what is left.
+            let Some(&id) = self.card_list.get(i as usize) else { return };
+            let pinned = self.pinned;
+            self.card_mark = Some(id);
+            self.accept();
+            self.show_list();
+            self.pinned = pinned && !self.card_list.is_empty();
+            return;
+        }
         let Some(rw) = self.rewrites.get(i as usize).cloned() else { return };
         let Some(m) = self.take_card_mark() else { return };
         if let Some(el) = self.element.clone() {
@@ -1081,5 +1244,73 @@ mod tests {
         dismissed.insert(mypal_core::ignore_key("Very big", "Huge"));
         assert!(!keep_word(&dismissed, &w));
         assert!(keep_word(&dismissed, &span("very big", "huge", "grammar")), "only better words are filtered here");
+    }
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
+        CGRect::new(&CGPoint::new(x, y), &CGSize::new(w, h))
+    }
+    const SCREEN: (f64, f64, f64, f64) = (0.0, 0.0, 1440.0, 900.0);
+    fn screen() -> CGRect {
+        rect(SCREEN.0, SCREEN.1, SCREEN.2, SCREEN.3)
+    }
+    fn inside(a: CGRect, b: CGRect) -> bool {
+        a.origin.x >= b.origin.x && a.origin.y >= b.origin.y
+            && a.origin.x + a.size.width <= b.origin.x + b.size.width
+            && a.origin.y + a.size.height <= b.origin.y + b.size.height
+    }
+
+    #[test]
+    fn badge_sits_inside_the_top_right_corner() {
+        let b = badge_rect(rect(100.0, 100.0, 400.0, 200.0), screen(), (40.0, 20.0));
+        assert_eq!((b.origin.x + b.size.width, b.origin.y), (496.0, 104.0));
+        assert_eq!((b.size.width, b.size.height), (40.0, 20.0));
+    }
+
+    #[test]
+    fn badge_on_a_narrow_field_keeps_its_right_edge() {
+        let b = badge_rect(rect(100.0, 100.0, 30.0, 18.0), screen(), (40.0, 20.0));
+        assert_eq!(b.origin.x + b.size.width, 130.0);
+        assert!(inside(b, screen()));
+    }
+
+    #[test]
+    fn badge_stays_on_screen_and_in_the_visible_part() {
+        // Partly off the right of the screen.
+        let b = badge_rect(rect(1300.0, 100.0, 400.0, 200.0), screen(), (40.0, 20.0));
+        assert!(inside(b, screen()), "{b:?}");
+        // Scrolled half above its scroll view (the bounds passed in): the badge stays in view.
+        let view = rect(0.0, 200.0, 1440.0, 600.0);
+        let b = badge_rect(rect(100.0, 100.0, 400.0, 300.0), view, (40.0, 20.0));
+        assert!(inside(b, view) && b.origin.y == 204.0, "{b:?}");
+        // The visible part is the screen cut to the scroll view; none when they do not meet.
+        let v = intersect(screen(), rect(-100.0, 200.0, 600.0, 2000.0)).unwrap();
+        assert_eq!((v.origin.x, v.origin.y, v.size.width, v.size.height), (0.0, 200.0, 500.0, 700.0));
+        assert!(intersect(screen(), rect(2000.0, 0.0, 100.0, 100.0)).is_none());
+        // At the bottom right corner of the screen.
+        let b = badge_rect(rect(1420.0, 890.0, 400.0, 200.0), screen(), (40.0, 20.0));
+        assert!(inside(b, screen()), "{b:?}");
+    }
+
+    #[test]
+    fn count_is_every_mark_still_in_the_text_in_reading_order() {
+        let sentence = "The new office is very big and really nice for all of us here.";
+        let value = format!("Hi. {sentence}");
+        let at = |mut s: Span, w: &str| {
+            s.offset = text::utf16_at(sentence, sentence.find(w).unwrap());
+            s
+        };
+        let mark = |id, mut s: Span| {
+            s.sentence = sentence.into();
+            Mark { id, sentence: sentence.into(), span: s, base: None, rect: None }
+        };
+        let mut clearer = span(sentence, "The office is huge and lovely.", "clarity");
+        clearer.offset = 0;
+        let marks = vec![
+            mark(1, at(span("very big", "huge", "word"), "very big")),
+            mark(2, at(span("new", "news", "grammar"), "new")),
+            mark(3, clearer),
+            mark(4, at(span("gone", "went", "grammar"), "nice")), // its text changed
+        ];
+        assert_eq!(reading_order(&marks, &value), [3, 2, 1]);
     }
 }
