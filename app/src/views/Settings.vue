@@ -51,6 +51,15 @@ async function setup() {
   finally { setting.value = false }
 }
 
+// Appearance (F9-AC7): this window only, kept in localStorage; main.ts applies it before mount.
+const theme = ref(document.documentElement.dataset.theme ?? 'mypal')
+function setTheme(t: string) {
+  theme.value = t
+  localStorage.setItem('mypal-theme', t)
+  if (t === 'mypal') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = t
+}
+
 // Data
 async function exportData() {
   const data = await api('/export')
@@ -186,6 +195,17 @@ async function deleteAll() {
           <label class="field"><span>One bundle id per line</span><textarea v-model="denylist" name="denylist" rows="5" spellcheck="false" /></label>
           <div class="actions"><button type="submit" class="btn btn--quiet">Save app list</button></div>
         </form>
+      </section>
+
+      <section class="setting" aria-labelledby="s-look">
+        <h2 id="s-look" class="label">Appearance</h2>
+        <fieldset class="seg">
+          <legend>Theme</legend>
+          <template v-for="[key, name] in [['mypal', 'myPal'], ['light', 'Light'], ['dark', 'Dark']]" :key="key">
+            <input :id="`th-${key}`" type="radio" name="theme" :value="key" :checked="theme === key" @change="setTheme(key)" />
+            <label :for="`th-${key}`">{{ name }}</label>
+          </template>
+        </fieldset>
       </section>
 
       <section class="setting" aria-labelledby="s-data">

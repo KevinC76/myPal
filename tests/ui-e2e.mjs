@@ -245,23 +245,44 @@ try {
     }))
     expect(!fails.length, fails.join('; '))
   })
-  await step('brand: all text >= 4.5:1, focus ring >= 3:1, light and dark', async () => {
+  await step('settings: theme picks persist and apply', async () => {
+    await page.goto(`${BASE}/#/settings`)
+    await page.locator('#th-mypal').waitFor({ state: 'attached' })
+    const was = await page.evaluate(() => localStorage.getItem('mypal-theme'))
+    const paper = { mypal: [251, 235, 218], light: [250, 250, 250], dark: [26, 26, 26] }
+    try {
+      for (const t of ['light', 'dark', 'mypal']) {
+        await page.locator(`label[for="th-${t}"]`).click()
+        await page.reload()
+        await page.locator(`#th-${t}`).waitFor({ state: 'attached' })
+        expect(await page.locator(`#th-${t}`).isChecked(), `${t} not picked after reload`)
+        const got = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme ?? 'mypal', paper: rgba(getComputedStyle(document.body).backgroundColor).slice(0, 3) }))
+        expect(got.theme === t && JSON.stringify(got.paper) === JSON.stringify(paper[t]), `${t} not applied: ${JSON.stringify(got)}`)
+      }
+    } finally {
+      await page.evaluate((w) => w === null ? localStorage.removeItem('mypal-theme') : localStorage.setItem('mypal-theme', w), was)
+    }
+  })
+  await step('brand: all text >= 4.5:1, focus ring >= 3:1, in each theme', async () => {
     const tokens = readFileSync(join(ROOT, 'app/src/styles/tokens.css'), 'utf8')
     expect(await page.evaluate(() => ratio([0, 0, 0, 1], [255, 255, 255, 1]) === 21 && ratio([119, 119, 119, 1], [255, 255, 255, 1]) === 4.48), 'ratio self-check')
     const fails = ['#FBEBDA', '#F8BED7', '#C092AD', '#92745B'].filter((a) => !tokens.includes(a)).map((a) => `anchor ${a} missing from tokens.css`)
     for (const f of srcFiles(join(ROOT, 'app/src')).filter((f) => !f.endsWith('tokens.css'))) {
       if (/#[0-9a-f]{3,8}\b|rgba?\(|oklch\(|hsla?\(/i.test(readFileSync(f, 'utf8').replace(/href="#\/[^"]*"/g, ''))) fails.push(`colour literal in ${f}`)
     }
-    for (const colorScheme of ['light', 'dark']) {
-      await page.emulateMedia({ colorScheme })
+    // The theme attribute as main.ts sets it; hash navigation keeps the document, so set it after each goto anyway.
+    const use = (t) => page.evaluate((t) => { if (t === 'mypal') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t }, t)
+    for (const theme of ['mypal', 'light', 'dark']) {
       for (const view of ['mistakes', 'translate', 'improve', 'goals', 'settings']) {
         await page.goto(`${BASE}/#/${view}`)
+        await use(theme)
         await page.locator('main.screen > *').first().waitFor()
         await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
         await page.waitForTimeout(300)
-        for (const f of await page.evaluate(() => contrastFailures())) fails.push(`${colorScheme} ${view} ${f}`)
+        for (const f of await page.evaluate(() => contrastFailures())) fails.push(`${theme} ${view} ${f}`)
       }
       await page.goto(`${BASE}/#/mistakes`)
+      await use(theme)
       await page.locator('.nav a').first().waitFor()
       await page.focus('.wordmark')
       await page.keyboard.press('Tab')
@@ -269,9 +290,9 @@ try {
         const a = document.activeElement, side = document.querySelector('.side')
         return a.matches('.nav a') && ratio(rgba(getComputedStyle(a).outlineColor), backdrop(side))
       }).catch(() => 0)
-      if (!(ring >= 3)) fails.push(`${colorScheme} focus ring on the sidebar: ${ring}`)
+      if (!(ring >= 3)) fails.push(`${theme} focus ring on the sidebar: ${ring}`)
     }
-    await page.emulateMedia({ colorScheme: 'light' })
+    await use('mypal')
     expect(!fails.length, fails.join('; '))
   })
   await step('no page errors', async () => expect(!errors.length, errors.join(' | ')))
