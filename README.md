@@ -91,22 +91,27 @@ The logo (`docs/assets/logo.png`, app icons in `app/src-tauri/icons`) gave the f
 (2026-12-14: ivory, near-black ink, honey tags). Second iteration (2026-12-17, requirements F9):
 four anchors, canvas `#FBEBDA`, pink `#F8BED7`, mauve `#C092AD` and brown `#92745B`, with darker
 shades of the brown and the mauve where text and the focus ring need the contrast. Declared once
-as tokens in `app/src/styles/tokens.css`, light and dark. `tests/ui-e2e.mjs` checks every text in
-every view against its background in both modes (at least 4.5:1) and the focus ring (at least 3:1).
+as tokens in `app/src/styles/tokens.css`.
 
-| Role | Light | Dark | Used for |
-| --- | --- | --- | --- |
-| Canvas | `#FBEBDA` | `#1E1813` | App background |
-| Sidebar and quiet surfaces | `#F4E0CB`, `#EBD3BA` | `#281F18`, `#33281F` | Sidebar, hover, panels, quiet buttons |
-| Ink | `#3B2E24` | `#FBEBDA` | Text (11.2:1, 15.1:1 on the canvas) |
-| Muted | `#6E5442` | `#C9AE96` | Secondary text (6.0:1, 8.4:1) |
-| Primary action | `#6E5442`, text `#FBEBDA` | `#C9AE96`, text `#1E1813` | Primary buttons, selected choices (6.0:1, 8.4:1) |
-| Brown | `#92745B` | `#92745B` | Non-text only: borders of text fields and dropdowns (3.7:1, 4.1:1 on the canvas), the agent's chip hairline |
-| Pink | `#F8BED7`, text `#3B2E24` | `#F8BED7`, text `#1E1813` | Where you are (the current sidebar item, the selected goal); "improving", "correct", "allowed" and status tags, picked word, selection (8.3:1, 11.2:1); the agent's pal badge |
-| Mauve | `#C092AD` | `#C092AD` | Anchor; the dark-mode focus ring |
-| Mauve, strong | `#9A6A8C` | `#C092AD` | Better-word underline in the agent overlay (`#9A6A8C` in both system appearances) |
-| Focus (mauve, darker) | `#8A5C7D` | `#C092AD` | Focus ring (4.2:1 on the sidebar, 3.7:1 on a hovered item; 6.1:1 dark) |
-| Rules | `#DCC3AA`, `#EBD8C4` | `#4A3C30`, `#33281F` | Hairlines |
+The app window has three themes, picked in Settings › Appearance and kept in the window's
+`localStorage` (`mypal-theme`): **myPal** (the default, the palette above), **Light** and **Dark**
+(neutral greys, no brand colour). The agent's overlay always uses myPal. `tests/ui-e2e.mjs` checks
+every text in every view against its background in each theme (at least 4.5:1) and the focus ring
+(at least 3:1). Ratios below are against the canvas unless named.
+
+| Role | myPal (default) | Light | Dark | Used for |
+| --- | --- | --- | --- | --- |
+| Canvas | `#FBEBDA` | `#FAFAFA` | `#1A1A1A` | App background |
+| Sidebar and quiet surfaces | `#F4E0CB`, `#EBD3BA` | `#F1F1F1`, `#E6E6E6` | `#222222`, `#2D2D2D` | Sidebar, hover, panels, quiet buttons |
+| Ink | `#3B2E24` | `#1C1C1C` | `#EDEDED` | Text (11.2:1, 16.3:1, 14.9:1) |
+| Muted | `#6E5442` | `#5C5C5C` | `#A6A6A6` | Secondary text (6.0:1, 6.4:1, 7.2:1) |
+| Primary action | `#6E5442`, text `#FBEBDA` | `#1C1C1C`, text `#FAFAFA` | `#EDEDED`, text `#1A1A1A` | Primary buttons, selected choices (6.0:1, 16.3:1, 14.9:1) |
+| Control edges (myPal: brown) | `#92745B` | `#8A8A8A` | `#7A7A7A` | Borders of text fields and dropdowns (3.7:1, 3.3:1, 4.1:1); in myPal also the agent's chip hairline |
+| Where you are (myPal: pink) | `#F8BED7`, text `#3B2E24` | `#D6D6D6`, text `#1C1C1C` | `#4A4A4A`, text `#EDEDED` | The current sidebar item and the selected goal; "improving", "correct", "allowed" and status tags, picked word, selection (8.3:1, 11.7:1, 7.6:1); in myPal also the agent's pal badge |
+| Mauve | `#C092AD` | `#A3A3A3` | `#8C8C8C` | Anchor; not used in the app window |
+| Mauve, strong | `#9A6A8C` | `#6B6B6B` | `#A6A6A6` | Better-word underline in the agent overlay, which always uses the myPal value |
+| Focus | `#8A5C7D` | `#3B3B3B` | `#D2D2D2` | Focus ring (on the sidebar 4.2:1, 9.9:1, 10.5:1; on a hovered item 3.7:1, 9.0:1, 9.1:1) |
+| Rules | `#DCC3AA`, `#EBD8C4` | `#DADADA`, `#E6E6E6` | `#3A3A3A`, `#2D2D2D` | Hairlines |
 
 ## Status
 
@@ -115,7 +120,7 @@ The test results:
 
 - unit and property tests: 50/50 (2026-12-17), with the properties also run at a million cases each (2026-12-14);
 - the CLI-vs-API differential test: 50/50 (2026-12-17);
-- the UI end-to-end test: 19/19 (2026-12-17, with the brand v2 contrast and layout checks);
+- the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks);
 - the stack smoke test: 21/21;
 - the agent end-to-end test in TextEdit (2026-12-14; its new badge step and the browser test's better-word and badge steps have not run yet);
 - the latest acceptance test by Claude Code: 35 of 43 criteria pass, 8 partial and none failing. The partial ones are model quality: pattern grouping, goal relevance, translation alternatives. Reports are in
