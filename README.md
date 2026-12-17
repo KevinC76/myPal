@@ -103,8 +103,8 @@ every view against its background in both modes (at least 4.5:1) and the focus r
 | Primary action | `#6E5442`, text `#FBEBDA` | `#C9AE96`, text `#1E1813` | Primary buttons, selected choices (6.0:1, 8.4:1) |
 | Brown | `#92745B` | `#92745B` | Non-text only: borders of text fields and dropdowns (3.7:1, 4.1:1 on the canvas), the agent's chip hairline |
 | Pink | `#F8BED7`, text `#3B2E24` | `#F8BED7`, text `#1E1813` | Where you are (the current sidebar item, the selected goal); "improving", "correct", "allowed" and status tags, picked word, selection (8.3:1, 11.2:1); the agent's pal badge |
-| Mauve | `#C092AD` | `#C092AD` | Better-word tint (agent overlay) |
-| Mauve, strong | `#9A6A8C` | `#C092AD` | Better-word underline (agent overlay) |
+| Mauve | `#C092AD` | `#C092AD` | Anchor; the dark-mode focus ring |
+| Mauve, strong | `#9A6A8C` | `#C092AD` | Better-word underline in the agent overlay (`#9A6A8C` in both system appearances) |
 | Focus (mauve, darker) | `#8A5C7D` | `#C092AD` | Focus ring (4.2:1 on the sidebar, 3.7:1 on a hovered item; 6.1:1 dark) |
 | Rules | `#DCC3AA`, `#EBD8C4` | `#4A3C30`, `#33281F` | Hairlines |
 
