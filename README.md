@@ -111,7 +111,7 @@ The test results:
 
 - unit and property tests: 24/24, with the properties also run at a million cases each;
 - the CLI-vs-API differential test: 31/31;
-- the UI end-to-end test: 14/14;
+- the UI end-to-end test: 19/19 (2026-12-17, with the brand v2 contrast and layout checks);
 - the stack smoke test: 21/21;
 - the agent end-to-end test in TextEdit;
 - the latest acceptance test by Claude Code: 35 of 43 criteria pass, 8 partial and none failing. The partial ones are model quality: pattern grouping, goal relevance, translation alternatives. Reports are in
