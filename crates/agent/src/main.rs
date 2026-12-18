@@ -4,6 +4,7 @@
 //!
 //! `MYPAL_HEADLESS=1` runs only the API (CI, servers, tests without Accessibility access).
 mod api;
+mod sidecar;
 #[cfg(target_os = "macos")]
 mod ax;
 #[cfg(target_os = "macos")]
@@ -21,6 +22,8 @@ pub struct Shared {
     pub inflight: AtomicUsize,
     /// mtime of config.json when last loaded: another process (`mypal config set`) may change it.
     pub cfg_seen: Mutex<Option<std::time::SystemTime>>,
+    /// The bundled ChironDB when this agent started it (never one it found already running).
+    pub chirondb: Mutex<Option<std::process::Child>>,
 }
 
 impl Shared {
@@ -110,13 +113,16 @@ fn ui_dir() -> PathBuf {
 }
 
 fn main() -> anyhow::Result<()> {
+    let pal = Pal::load()?;
+    let chirondb = sidecar::ensure_chirondb(&pal.cfg.chirondb_url);
     let shared = Arc::new(Shared {
-        pal: tokio::sync::RwLock::new(Pal::load()?),
+        pal: tokio::sync::RwLock::new(pal),
         token: token()?,
         ui_dir: ui_dir(),
         ui: Mutex::new(UiState { status_line: "Starting…".into(), ..Default::default() }),
         inflight: AtomicUsize::new(0),
         cfg_seen: Mutex::new(std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok()),
+        chirondb: Mutex::new(chirondb),
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let port: u16 = std::env::var("MYPAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7410);
@@ -149,6 +155,13 @@ async fn health_loop(s: Arc<Shared>) {
             (false, _) => "ChironDB down — run: docker compose up -d".to_string(),
             (_, false) => format!("AI provider down — {}", st["llm"]["fix"].as_str().unwrap_or("check Settings")),
         };
+        if !chiron && s.chirondb.lock().unwrap().as_mut().is_none_or(|c| c.try_wait().ok().flatten().is_some()) {
+            // Ours died, or we never started one: start it again (a no-op without a bundled binary).
+            let url = s.pal.read().await.cfg.chirondb_url.clone();
+            if let Ok(child) = tokio::task::spawn_blocking(move || sidecar::ensure_chirondb(&url)).await {
+                *s.chirondb.lock().unwrap() = child;
+            }
+        }
         if chiron && meridian && st["queued"].as_u64().unwrap_or(0) > 0 {
             let _ = s.pal.read().await.flush_queue().await;
         }

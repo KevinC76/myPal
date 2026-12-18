@@ -62,6 +62,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/delete", post(delete))
         .route("/export", get(export))
         .route("/import", post(import))
+        .route("/shutdown", post(shutdown))
         .route_layer(middleware::from_fn_with_state(shared.clone(), require_token));
     let ui_dir = shared.ui_dir.clone();
     Router::new()
@@ -102,6 +103,20 @@ async fn index(State(s): S) -> Response {
 
 async fn status(State(s): S) -> Json<Value> {
     Json(s.pal.read().await.status().await)
+}
+
+/// Stop the ChironDB this agent started (none if it reused one), answer, then exit.
+async fn shutdown(State(s): S) -> Json<Value> {
+    crate::sidecar::STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let child = s.chirondb.lock().unwrap().take();
+    if let Some(mut c) = child {
+        let _ = tokio::task::spawn_blocking(move || crate::sidecar::stop(&mut c)).await;
+    }
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        std::process::exit(0);
+    });
+    Json(json!({"ok": true}))
 }
 
 async fn agent(State(s): S) -> Json<Value> {

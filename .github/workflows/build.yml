@@ -27,3 +27,15 @@ jobs:
       # Windows needs no Accessibility; macOS runners run only the headless tests.
       - run: cargo test -p mypal-core -p mypal-agent
       - run: cargo build --release -p mypal-agent -p mypal-core
+      # Bundled ChironDB (pinned, no jemalloc), then the packaging smoke against the release agent.
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/cache@v4
+        with:
+          path: target/chirondb
+          key: chirondb-9cbdca6-${{ runner.os }}
+      - run: scripts/build-chirondb.sh
+        shell: bash
+      - run: cp target/chirondb/bin/chirondb* target/release/ && scripts/package-smoke.sh target/release
+        shell: bash
