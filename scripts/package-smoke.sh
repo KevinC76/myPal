@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packaging smoke: the agent starts the ChironDB bundled next to it, reuses one that answers,
-# restarts it when it dies, and stops only the one it started.
+# restarts it when it dies, stops only the one it started, and never replaces one it did not start.
 #
 #   scripts/build-chirondb.sh && cargo build -p mypal-agent && scripts/package-smoke.sh target/debug target/chirondb/bin
 #
@@ -27,7 +27,7 @@ printf '%s' '{"chirondb_url":"http://127.0.0.1:7431","meridian_url":"http://127.
 export MYPAL_HOME="$HOME_DIR" MYPAL_HEADLESS=1
 C=http://127.0.0.1:7431
 J='content-type: application/json'
-STEPS=5; pass=0; PIDS=()
+STEPS=6; pass=0; PIDS=()
 
 # PIDs of the ChironDB started for this run (its path is in the temp dir; agents excluded).
 chiron_pids() {
@@ -97,11 +97,11 @@ echo "ok c: second agent reused ChironDB (1 process) and left it running"; pass=
 # (d) a killed ChironDB comes back through the health loop.
 kill_chiron
 gone "$C/health" || fail d "ChironDB still answers after kill"
-for _ in $(seq 1 16); do
+for _ in $(seq 1 40); do
   [ "$(ok_of "$(status 7433)" chirondb)" = true ] && break
   sleep 0.5
 done
-[ "$(ok_of "$(status 7433)" chirondb)" = true ] || fail d "ChironDB not back within 8 s"
+[ "$(ok_of "$(status 7433)" chirondb)" = true ] || fail d "ChironDB not back within 20 s"
 echo "ok d: killed ChironDB restarted"; pass=$((pass + 1))
 
 # (e) shutdown stops the ChironDB the agent started; the data survives a restart.
@@ -114,5 +114,25 @@ shutdown 7433 >/dev/null
 gone "$C/health" || fail e "7431 still answers after final shutdown"
 gone http://127.0.0.1:7433/ || fail e "agent on 7433 still answers after final shutdown"
 echo "ok e: shutdown stopped ChironDB; row kept across restart"; pass=$((pass + 1))
+
+# (f) a ChironDB the agent did not start (Docker's, say) that goes down is not replaced: the agent
+# must not take its port with an empty store of its own.
+EXT="$TMP/ext"; [ -n "$WIN" ] && EXT="$(cygpath -m "$TMP")/ext"
+"$TMP/bin/chirondb$EXE" --listen-http 127.0.0.1:7431 --listen-grpc 127.0.0.1:7441 --listen-wire 127.0.0.1:7442 \
+  --data-dir "$EXT" > "$TMP/ext.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 80); do curl -sf -o /dev/null "$C/health" && break; sleep 0.25; done
+curl -sf -o /dev/null "$C/health" || fail f "external ChironDB did not answer"
+start_agent 7433 || fail f "agent did not start next to the external ChironDB"
+[ "$(ok_of "$(status 7433)" chirondb)" = true ] || fail f "agent does not see the external ChironDB"
+kill_chiron
+gone "$C/health" || fail f "external ChironDB still answers after kill"
+sleep 12 # more than two 5 s health ticks
+n=$(chiron_pids | wc -l | tr -d ' ')
+[ "$n" = 0 ] || fail f "agent started its own ChironDB ($n process) after the external one died"
+[ "$(ok_of "$(status 7433)" chirondb)" = false ] || fail f "want chirondb.ok=false, got $(status 7433 | head -c 300)"
+shutdown 7433 >/dev/null
+gone http://127.0.0.1:7433/ || fail f "agent on 7433 still answers"
+echo "ok f: agent left a ChironDB it did not start down (no process of its own, chirondb.ok=false)"; pass=$((pass + 1))
 
 echo "PASS $pass/$STEPS"

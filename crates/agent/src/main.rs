@@ -12,7 +12,10 @@ mod ui;
 
 use mypal_core::{config::home, Pal, Span};
 use std::path::PathBuf;
-use std::sync::{atomic::AtomicUsize, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 
 pub struct Shared {
     pub pal: tokio::sync::RwLock<Pal>,
@@ -39,6 +42,16 @@ impl Shared {
             pal.reload();
         }
         *self.cfg_seen.lock().unwrap() = now;
+    }
+
+    /// Stop the ChironDB this agent started (none if it reused one) and keep the health loop from
+    /// starting another. Blocks up to 10 s: call it from a blocking context.
+    pub fn stop_chirondb(&self) {
+        sidecar::STOPPING.store(true, Ordering::SeqCst);
+        let child = self.chirondb.lock().unwrap().take();
+        if let Some(mut c) = child {
+            sidecar::stop(&mut c);
+        }
     }
 }
 
@@ -83,7 +96,7 @@ fn token() -> anyhow::Result<String> {
     Ok(t)
 }
 
-/// 32 random bytes from the OS (two v4 UUIDs), hex. Works on every OS.
+/// Two v4 UUIDs from the OS random source, as 64 hex chars (244 random bits). Works on every OS.
 fn random_hex() -> anyhow::Result<String> {
     Ok(format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()))
 }
@@ -135,6 +148,7 @@ fn main() -> anyhow::Result<()> {
     if cfg!(not(target_os = "macos")) || std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
         shared.ui.lock().unwrap().agent = serde_json::json!({"headless": true, "platform": std::env::consts::OS});
         rt.block_on(async { tokio::signal::ctrl_c().await.ok() });
+        shared.stop_chirondb();
         return Ok(());
     }
     #[cfg(target_os = "macos")]
@@ -155,11 +169,24 @@ async fn health_loop(s: Arc<Shared>) {
             (false, _) => "ChironDB down — run: docker compose up -d".to_string(),
             (_, false) => format!("AI provider down — {}", st["llm"]["fix"].as_str().unwrap_or("check Settings")),
         };
-        if !chiron && s.chirondb.lock().unwrap().as_mut().is_none_or(|c| c.try_wait().ok().flatten().is_some()) {
-            // Ours died, or we never started one: start it again (a no-op without a bundled binary).
+        // Restart only a ChironDB this agent started and that exited. One it found running (Docker,
+        // another agent) is never replaced: an empty store of ours would take its port.
+        if !chiron && s.chirondb.lock().unwrap().as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
             let url = s.pal.read().await.cfg.chirondb_url.clone();
             if let Ok(child) = tokio::task::spawn_blocking(move || sidecar::ensure_chirondb(&url)).await {
-                *s.chirondb.lock().unwrap() = child;
+                // Shutdown sets STOPPING before it takes the child under this lock: check both together.
+                let late = {
+                    let mut slot = s.chirondb.lock().unwrap();
+                    if sidecar::STOPPING.load(Ordering::SeqCst) {
+                        child
+                    } else {
+                        *slot = child;
+                        None
+                    }
+                };
+                if let Some(mut c) = late {
+                    let _ = tokio::task::spawn_blocking(move || sidecar::stop(&mut c)).await;
+                }
             }
         }
         if chiron && meridian && st["queued"].as_u64().unwrap_or(0) > 0 {

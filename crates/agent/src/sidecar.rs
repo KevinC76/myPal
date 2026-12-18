@@ -44,7 +44,7 @@ fn binary() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Set by /api/shutdown so the health loop does not start ChironDB again while the agent exits.
+/// Set when the agent exits (/api/shutdown, Quit, Ctrl-C) so the health loop starts no ChironDB.
 pub static STOPPING: AtomicBool = AtomicBool::new(false);
 
 /// Start the bundled ChironDB for a local `url` unless its port already answers. Returns the

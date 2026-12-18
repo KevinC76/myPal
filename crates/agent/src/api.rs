@@ -107,11 +107,7 @@ async fn status(State(s): S) -> Json<Value> {
 
 /// Stop the ChironDB this agent started (none if it reused one), answer, then exit.
 async fn shutdown(State(s): S) -> Json<Value> {
-    crate::sidecar::STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
-    let child = s.chirondb.lock().unwrap().take();
-    if let Some(mut c) = child {
-        let _ = tokio::task::spawn_blocking(move || crate::sidecar::stop(&mut c)).await;
-    }
+    let _ = tokio::task::spawn_blocking(move || s.stop_chirondb()).await;
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         std::process::exit(0);

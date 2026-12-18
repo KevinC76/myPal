@@ -16,7 +16,10 @@ stores everything (relational tables, vectors, and BM25 + vector hybrid search i
 ## Install
 
 Two installers, neither needing Docker: each brings its own ChironDB, which myPal starts and
-stops itself.
+stops itself. myPal starts it only when it opens and nothing answers on ChironDB's port (7401),
+and stops it when you Quit myPal. If you also keep the Docker ChironDB, start Docker before you
+open myPal: otherwise myPal starts its own, empty ChironDB on 7401 until you Quit it. A ChironDB
+myPal did not start (Docker's) is never replaced: when it goes down, myPal says "ChironDB down".
 
 - **macOS** (Apple Silicon): `myPal.dmg`. Open it and drag `myPal.app` to Applications.
 - **Windows** (x64): `myPal_0.1.0_x64-setup.exe`. It installs for the current user in
