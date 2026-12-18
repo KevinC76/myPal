@@ -38,6 +38,19 @@ published. Or build them: `make dmg` on a Mac, `scripts/package-windows.sh` in G
   `xattr -dr com.apple.quarantine /Applications/myPal.app`.
 - Windows: SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
 
+**Upgrading.** Quit myPal first (menu bar on macOS, tray on Windows), then install the new
+version over the old one. Your data and settings stay. On Windows the installer also stops a
+myPal that is still running.
+
+**Uninstalling.** macOS: Quit myPal and drag `myPal.app` to the Bin. Windows: Settings › Apps ›
+myPal › Uninstall. Neither removes your data. On Windows the uninstaller's "Delete the
+application data" box removes only `%APPDATA%\id.gaussian.mypal` (the window's cache), not your
+myPal data. To remove that too, delete the folder `%APPDATA%\mypal` (settings, API token,
+ChironDB's files) and, in Credential Manager › Windows Credentials, the generic credentials
+whose names end in `.mypal` (your provider keys; `cmdkey /list` shows them,
+`cmdkey /delete:NAME` removes one). On macOS delete `~/Library/Application Support/mypal` and
+the Keychain items of service `mypal` (Keychain Access, search "mypal").
+
 **First run.** Open Settings › AI model and pick a provider (OpenAI, Gemini, Claude, Ollama, …)
 with its key, for chat and for embeddings. Saving the embeddings choice sets myPal up (the
 ChironDB tables); **Set up myPal** in Settings does the same. Meridian is optional: you need it

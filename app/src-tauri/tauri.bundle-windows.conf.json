@@ -5,6 +5,11 @@
       "../../target/release/mypal-agent.exe": "mypal-agent.exe",
       "../../target/chirondb/bin/chirondb.exe": "chirondb.exe",
       "../dist/": "dist/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      }
     }
   }
 }
