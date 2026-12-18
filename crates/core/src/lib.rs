@@ -20,6 +20,7 @@ pub use check::{fix_all, fix_one, ignore_key, languages, Span};
 
 #[cfg(test)]
 mod props;
+pub use data::CHIRON_FIX;
 pub use goals::{Drill, Goal};
 pub use memory::{Mistake, OUTCOMES};
 pub use patterns::{Example, PatternStat};

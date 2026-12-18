@@ -29,13 +29,14 @@ myPal did not start (Docker's) is never replaced: when it goes down, myPal says 
 Download them from the latest run of the
 [package workflow](https://github.com/KevinC76/myPal/actions/workflows/package.yml) (Artifacts:
 `myPal-macOS`, `myPal-Windows`; each is a zip holding the installer), or from a release once one is
-published. Or build them: `make dmg` on a Mac, `scripts/package-windows.sh` in Git Bash on Windows.
+published. Downloading an artifact needs a signed-in GitHub account, and artifacts expire 90 days
+after their run. Or build them: `make dmg` on a Mac, `scripts/package-windows.sh` in Git Bash on Windows.
 
 **The installers are not signed.** The first time you open myPal:
 
-- macOS: right-click `myPal.app` and choose Open, then Open again. If macOS still refuses (macOS 15
-  and later), use System Settings › Privacy and Security › Open Anyway, or run
-  `xattr -dr com.apple.quarantine /Applications/myPal.app`.
+- macOS: open it once (macOS refuses), then go to System Settings › Privacy and Security and click
+  **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/myPal.app` before opening
+  it. On macOS 14 and earlier, right-click `myPal.app` › Open, then Open again, also works.
 - Windows: SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
 
 **Upgrading.** Quit myPal first (menu bar on macOS, tray on Windows), then install the new
@@ -61,14 +62,15 @@ through it). Your data is in `~/Library/Application Support/mypal` (macOS) or `%
 **Moving your data from the Docker setup.** The installed myPal starts its own ChironDB only
 when nothing answers on its port (7401), so stop the Docker one first:
 
-1. In the Docker-backed myPal: Settings › Export, and save the file.
+1. In the Docker-backed myPal: Settings › **Export everything**, and save the file.
 2. `docker compose stop chirondb`
-3. Quit myPal and open it again; it starts the bundled ChironDB, which is empty.
+3. Quit myPal, then open the installed myPal from Applications (macOS) or the Start menu
+   (Windows); it starts the bundled ChironDB, which is empty.
 4. Settings › **Set up myPal** (labelled **Check connection** once myPal was set up before). It
    creates the tables and vector collections in the new ChironDB; Import fails without them. Keep
    the AI model settings you had: the installed app reads the same settings file, and Import
    embeds your data again with the embeddings model chosen there.
-5. Settings › Import, and pick the exported file.
+5. Settings › **Import an export**, and pick the exported file.
 
 ## Quickstart (from source)
 

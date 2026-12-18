@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { api, CATEGORIES, day, label, type Example, type Mistake, type Pattern } from '../api'
 import { route, setQuery } from '../route'
+import { onWindows } from '../platform'
 import { BookOpen, Check, EyeOff, Trash2, Undo2 } from '@lucide/vue'
 
 const emit = defineEmits<{ changed: [] }>()
@@ -148,7 +149,9 @@ async function removeMistake(m: Mistake) {
     <template v-else-if="tab === 'active'">
       <div v-if="!active?.length" class="state">
         <p>Nothing to work on in this window.</p>
-        <p class="muted">Write in any app with myPal running and your mistakes gather here, grouped by pattern.</p>
+        <!-- Windows phase 1 checks no text in other apps (F10-AC4): only Improve records mistakes there. -->
+        <p v-if="onWindows" class="muted">Paste text into Improve and choose Find mistakes. Each mistake you fix there gathers here, grouped by pattern.</p>
+        <p v-else class="muted">Write in any app with myPal running and your mistakes gather here, grouped by pattern.</p>
         <a class="btn btn--quiet" href="#/improve">Check a sentence</a>
       </div>
       <ol v-else class="ledger">

@@ -95,7 +95,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 /// Shown instead of a blank window when the agent cannot be reached.
-const NO_AGENT: &str = "data:text/html,<body style='font:16px -apple-system;padding:40px'><h2>myPal%20cannot%20reach%20its%20background%20agent</h2><p>Start%20it%20with%20<code>make%20run</code>%20from%20the%20repository,%20or%20rebuild%20the%20app%20with%20<code>make%20bundle</code>.%20This%20window%20loads%20myPal%20as%20soon%20as%20the%20agent%20answers.</p></body>";
+const NO_AGENT: &str = "data:text/html,<body style='font:16px -apple-system;padding:40px'><h2>myPal%20cannot%20reach%20its%20background%20agent</h2><p>Quit%20myPal%20and%20open%20it%20again.%20From%20a%20source%20checkout:%20<code>make%20run</code>.%20This%20window%20loads%20myPal%20as%20soon%20as%20the%20agent%20answers.</p></body>";
 
 fn main() {
     ensure_agent();

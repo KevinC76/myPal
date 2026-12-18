@@ -166,7 +166,7 @@ async fn health_loop(s: Arc<Shared>) {
         let line = match (chiron, meridian) {
             (true, true) if st["demo_mode"] == true => "Demo mode — no LLM provider configured".to_string(),
             (true, true) => format!("Stack OK · {} mistakes remembered", st["counts"]["mistakes"]),
-            (false, _) => "ChironDB down — run: docker compose up -d".to_string(),
+            (false, _) => format!("ChironDB down — {}", mypal_core::CHIRON_FIX),
             (_, false) => format!("AI provider down — {}", st["llm"]["fix"].as_str().unwrap_or("check Settings")),
         };
         // Restart only a ChironDB this agent started and that exited. One it found running (Docker,
