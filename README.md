@@ -1,17 +1,52 @@
 <p align="center"><img src="docs/assets/logo-256.png" width="128" height="128" alt="myPal logo: a smiling bear"></p>
 
-# myPal — a writing assistant that learns your mistakes
+<h1 align="center">myPal</h1>
+
+<p align="center"><b>A writing assistant that learns your mistakes.</b><br>
+It checks what you write, remembers what you get wrong, and turns it into practice.</p>
+
+<p align="center">
+  <a href="https://github.com/KevinC76/myPal/actions/workflows/build.yml"><img src="https://github.com/KevinC76/myPal/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-92745B" alt="macOS, Apple Silicon">
+  <img src="https://img.shields.io/badge/Windows-x64%20(phase%201)-92745B" alt="Windows x64, phase 1">
+  <img src="https://img.shields.io/badge/storage-ChironDB-C092AD" alt="Storage: ChironDB">
+  <img src="https://img.shields.io/badge/LLM-any%20provider-C092AD" alt="LLM: any provider">
+</p>
+
+<p align="center"><img src="docs/assets/demo.gif" width="860" alt="myPal in use: Improve finds two mistakes in a sentence, one is fixed, a rewrite is copied; Translate turns Indonesian into English; the Mistakes view lists the patterns it learned"></p>
 
 > Working name (repository `myPal`).
 
-A background writing assistant for macOS. Like Grammarly, it watches the text field you are typing
-in and underlines mistakes in place. Unlike Grammarly, it remembers every mistake: recurring
+A background writing assistant. Like Grammarly, it watches the text field you are typing in and
+underlines mistakes in place (macOS). Unlike Grammarly, it remembers every mistake: recurring
 patterns show up as your common mistakes, practice is built from your own history, and because
 checking is done by an LLM it works in any language. The desktop app adds a DeepL-style
 translator, sentence and word improvement, and a goal mode for deliberate learning.
 
-It is a showcase for the Gaussian stack: **GaussMeridian** routes every LLM call, and **ChironDB**
-stores everything (relational tables, vectors, and BM25 + vector hybrid search in one engine).
+It is a showcase for the Gaussian stack: **ChironDB** stores everything (relational tables,
+vectors, and BM25 + vector hybrid search in one engine) and ships inside the installer;
+**GaussMeridian** routes LLM calls, or you pick any OpenAI-compatible provider (OpenAI, Gemini,
+Claude, DeepSeek, OpenRouter, Ollama, vLLM, or your own gateway).
+
+## What it looks like
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/mistakes-mypal.png" alt="Mistakes view: recurring patterns such as 'Verbs take -es with he, she, or it' with examples, a trend line and how often each happened"><br><b>Mistakes.</b> Every mistake you fix is grouped into a pattern you can learn from, with examples and a trend.</td>
+    <td width="50%"><img src="docs/assets/screenshots/improve.png" alt="Improve view: 'go' corrected to 'went' and 'discuss about' to 'discuss', each with an explanation and Fix and Not a mistake buttons"><br><b>Improve.</b> Finds mistakes with an explanation, rewrites in four tones, and copies the result.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/translate.png" alt="Translate view: Indonesian text detected and translated into English, with a copy button"><br><b>Translate.</b> Detects the language, translates in natural, formal or informal style, and offers other words on a click.</td>
+    <td width="50%"><img src="docs/assets/screenshots/goals.png" alt="Goals view: the goal 'Use past tense correctly in my weekly reports' with its patterns, drill results and next review"><br><b>Goals.</b> Practice built from your own mistakes, with spaced review.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/settings.png" alt="Settings, AI model: GaussMeridian chosen for chat with the model gemini-3.5-flash-lite, embeddings chosen separately"><br><b>Any AI provider.</b> Chat and embeddings are chosen separately; keys stay in the Keychain or Credential Manager.</td>
+    <td width="50%"><img src="docs/assets/screenshots/mistakes-dark.png" alt="The Mistakes view in the dark theme"><br><b>Three themes.</b> myPal, Light and Dark.</td>
+  </tr>
+</table>
+
+Screenshots and the demo come from the demo data set (`scripts/demo-seed.sh`), not a real user's
+history.
 
 ## Install
 
