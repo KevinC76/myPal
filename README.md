@@ -162,7 +162,9 @@ shows **demo mode**. Give Meridian a model:
   the sentence. A correct but weak word gets a mauve underline with a stronger one ("Better: huge");
   it is never stored as a mistake. A pink badge at the field's top-right corner counts the
   suggestions; click it for the list and pick one to apply it. ⌃⌥⌘K checks the selected text in apps that hide text positions; ⌃⌥⌘P pauses.
-  Password fields and the apps listed in Settings are never read.
+  Password fields and the apps listed in Settings are never read. Terminals are on that list by
+  default; remove Terminal there and myPal checks what you type in Terminal.app too (a fix is
+  retyped on the input line, so it works at a prompt or in `cat`, not in full-screen editors).
 - **The app** (menu bar › Open myPal): *Mistakes* (your recurring patterns, trends, examples of
   correct use), *Translate*, *Improve*, *Goals* (practice from your own mistakes, spaced review)
   and *Settings*, the last item of the sidebar (connection, languages, categories, clearer
