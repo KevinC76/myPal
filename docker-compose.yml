@@ -3,7 +3,7 @@
 #   cp .env.example .env
 #   docker compose up -d
 #
-# Runs on this Mac (Docker Desktop, OrbStack or Colima) or on a test host such as a test host.
+# Runs on this Mac (Docker Desktop, OrbStack or Colima) or on a test host such as a Linux server.
 # The agent and the desktop app run natively on the Mac and talk to:
 #   ChironDB   http://127.0.0.1:7401
 #   Meridian   http://127.0.0.1:8000/v1   (header: x-api-key)

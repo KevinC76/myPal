@@ -83,12 +83,12 @@ need Docker.
 - **Your data:** `~/Library/Application Support/mypal` (macOS) or `%APPDATA%\mypal` (Windows).
 - **Uninstalling** keeps your data. To remove it too, delete that folder and the `mypal` keys in
   Keychain Access or Credential Manager.
-- **Shortcuts:** ⌃⌥⌘K checks the selected text, ⌃⌥⌘P pauses.
+- **Shortcuts (macOS):** ⌃⌥⌘K checks the selected text, ⌃⌥⌘P pauses.
 - **Terminals** are ignored by default. Remove Terminal from the list in Settings to check it too.
 
 ## Build from source
 
-Needs Rust, Node 18+, `protoc`, and on macOS the Xcode command line tools.
+Needs Rust, Node 20.19+ or 22.12+, `protoc`, and on macOS the Xcode command line tools.
 
 ```bash
 git clone https://github.com/KevinC76/myPal.git && cd myPal

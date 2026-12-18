@@ -4,7 +4,7 @@
 #
 #   docker compose up -d && scripts/smoke.sh
 #
-# Remote host (e.g. a test host over a tunnel/VPN):
+# Remote host (e.g. a Linux server over a tunnel/VPN):
 #   CHIRONDB_URL=http://host:7401 MERIDIAN_URL=http://host:8000 scripts/smoke.sh
 #
 # Creates a throwaway Meridian account and a throwaway ChironDB collection/table on every run.
