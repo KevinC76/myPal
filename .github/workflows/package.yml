@@ -5,6 +5,13 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    # workflow_dispatch needs this file on main; until it is merged, the branch runs it on push.
+    branches: [feat/installer]
+    paths:
+      - .github/workflows/package.yml
+      - scripts/package-windows.sh
+      - app/src-tauri/tauri.bundle-windows.conf.json
+      - Makefile
 
 jobs:
   package:
