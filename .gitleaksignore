@@ -1,0 +1,2 @@
+# .env.example: dev-only placeholder BYOK master key ("dev-only-not-for-production-use!")
+de2b1e5d73b679048a69d520de0790f79193ef39:.env.example:generic-api-key:12

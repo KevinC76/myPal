@@ -38,6 +38,6 @@
     ],
     "category": "Productivity",
     "shortDescription": "A writing assistant that learns your mistakes",
-    "license": "AGPL-3.0-only"
+    "license": "MIT"
   }
 }

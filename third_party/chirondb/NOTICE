@@ -1,0 +1,28 @@
+ChironDB (formerly GaussDB)
+Copyright 2026 Gaussian-id
+
+This product includes software developed for the ChironDB project.
+
+The current project is licensed under the GNU Affero General Public License,
+version 3 only (AGPL-3.0-only), the sole license offered for the current
+project. The license is reproduced in LICENSE.
+This licensing change is dated September 9, 2026.
+
+Source repository: https://github.com/Gaussian-id/ChironDB
+Use the source revision matching your build. If you modify ChironDB and allow
+users to interact with that version over a network, provide those users a
+prominent, no-charge offer of the Corresponding Source under AGPL Section 13.
+A link to an inaccessible repository or to an unrelated revision does not
+supply the source of your running version.
+
+Third-party components retain their respective licenses and notices.
+
+Trademarks
+----------
+ChironDB, GaussDB, their names, and related logos or brand assets are
+trademarks or service marks of Gaussian-id. No trademark permission is
+granted by this notice. See TRADEMARKS.md for the project trademark policy.
+
+The internal temporal crate adapts portions of InfluxDB OSS 2.9.0, Apache
+TsFile 2.5.0 and Apache IoTDB 2.0.11. See chirondb-temporal/THIRD_PARTY.md
+and the accompanying license texts and upstream notices.

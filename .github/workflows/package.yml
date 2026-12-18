@@ -69,7 +69,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
           $dir = Join-Path $env:LOCALAPPDATA 'myPal'
           Get-ChildItem $dir | Format-Table Name, Length
-          foreach ($f in 'mypal-app.exe', 'mypal-agent.exe', 'chirondb.exe', 'dist\index.html') {
+          foreach ($f in 'mypal-app.exe', 'mypal-agent.exe', 'chirondb.exe', 'dist\index.html', 'LICENSE', 'third_party\chirondb\LICENSE') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f in $dir" }
           }
           "INSTALL_DIR=$dir" | Out-File -Append $env:GITHUB_ENV

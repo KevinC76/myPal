@@ -32,6 +32,7 @@ dmg: app
 	cd app && npx tauri build --bundles app
 	cp target/release/mypal-agent target/chirondb/bin/chirondb $(REL)/Contents/MacOS/
 	rm -rf $(REL)/Contents/Resources/dist && cp -R app/dist $(REL)/Contents/Resources/dist
+	cp -R LICENSE third_party $(REL)/Contents/Resources/
 	codesign --force --deep --sign - $(REL)
 	hdiutil create -volname myPal -srcfolder $(REL) -ov -format UDZO target/release/myPal.dmg
 
