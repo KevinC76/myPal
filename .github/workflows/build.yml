@@ -1,0 +1,29 @@
+name: build
+
+on:
+  push:
+    branches: ["feat/**", main]
+  workflow_dispatch:
+
+# A newer push to the same branch supersedes the running one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Windows needs no Accessibility; macOS runners run only the headless tests.
+      - run: cargo test -p mypal-core -p mypal-agent
+      - run: cargo build --release -p mypal-agent -p mypal-core

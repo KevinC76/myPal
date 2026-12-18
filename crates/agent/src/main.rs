@@ -4,7 +4,9 @@
 //!
 //! `MYPAL_HEADLESS=1` runs only the API (CI, servers, tests without Accessibility access).
 mod api;
+#[cfg(target_os = "macos")]
 mod ax;
+#[cfg(target_os = "macos")]
 mod ui;
 
 use mypal_core::{config::home, Pal, Span};
@@ -60,7 +62,6 @@ pub struct CheckResult {
 
 /// Per-install API token, created once, readable only by the user.
 fn token() -> anyhow::Result<String> {
-    use std::os::unix::fs::PermissionsExt;
     let p = home().join("api-token");
     if let Ok(t) = std::fs::read_to_string(&p) {
         if t.trim().len() >= 32 {
@@ -70,20 +71,22 @@ fn token() -> anyhow::Result<String> {
     std::fs::create_dir_all(home())?;
     let t = random_hex()?;
     std::fs::write(&p, &t)?;
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+    // On Windows the per-user %APPDATA% ACL already keeps other users out.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+    }
     Ok(t)
 }
 
-/// 32 random bytes from the OS, hex.
+/// 32 random bytes from the OS (two v4 UUIDs), hex. Works on every OS.
 fn random_hex() -> anyhow::Result<String> {
-    use std::io::Read;
-    let mut b = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
-    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+    Ok(format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()))
 }
 
 /// `$MYPAL_UI_DIR`, else `app/dist` found next to or above the executable (repo checkout),
-/// else the app bundle's Resources.
+/// else the app bundle's Resources, else `dist` next to the executable (Windows install layout).
 fn ui_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MYPAL_UI_DIR") {
         return d.into();
@@ -97,6 +100,10 @@ fn ui_dir() -> PathBuf {
         let res = dir.join("Resources/dist");
         if res.join("index.html").exists() {
             return res;
+        }
+        let beside = dir.join("dist");
+        if beside.join("index.html").exists() {
+            return beside;
         }
     }
     PathBuf::from("app/dist")
@@ -118,11 +125,13 @@ fn main() -> anyhow::Result<()> {
     let app = api::router(shared.clone());
     rt.spawn(async move { axum::serve(listener, app).await });
     rt.spawn(health_loop(shared.clone()));
-    if std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
-        shared.ui.lock().unwrap().agent = serde_json::json!({"headless": true});
+    // Only macOS has the Accessibility UI; every other OS serves the API only.
+    if cfg!(not(target_os = "macos")) || std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
+        shared.ui.lock().unwrap().agent = serde_json::json!({"headless": true, "platform": std::env::consts::OS});
         rt.block_on(async { tokio::signal::ctrl_c().await.ok() });
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
     ui::run(shared, rt.handle().clone());
     Ok(())
 }
@@ -149,5 +158,20 @@ async fn health_loop(s: Arc<Shared>) {
             u.stack_ok = chiron && meridian;
         }
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn token_is_64_hex() {
+        // Only test in this crate that touches MYPAL_HOME; add a shared lock if another appears.
+        let dir = std::env::temp_dir().join(format!("mypal-token-test-{}", std::process::id()));
+        std::env::set_var("MYPAL_HOME", &dir);
+        let (a, b) = (super::token().unwrap(), super::token().unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        assert_eq!(a, b);
     }
 }
