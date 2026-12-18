@@ -13,7 +13,44 @@ translator, sentence and word improvement, and a goal mode for deliberate learni
 It is a showcase for the Gaussian stack: **GaussMeridian** routes every LLM call, and **ChironDB**
 stores everything (relational tables, vectors, and BM25 + vector hybrid search in one engine).
 
-## Quickstart
+## Install
+
+Two installers, neither needing Docker: each brings its own ChironDB, which myPal starts and
+stops itself.
+
+- **macOS** (Apple Silicon): `myPal.dmg`. Open it and drag `myPal.app` to Applications.
+- **Windows** (x64): `myPal_0.1.0_x64-setup.exe`. It installs for the current user in
+  `%LOCALAPPDATA%\myPal`, with no administrator rights. On Windows myPal is the app window, the
+  local API and a tray icon (Open, Quit); it does not check text inside other apps yet.
+
+Download them from the latest run of the
+[package workflow](https://github.com/KevinC76/myPal/actions/workflows/package.yml) (Artifacts:
+`myPal-macOS`, `myPal-Windows`; each is a zip holding the installer), or from a release once one is
+published. Or build them: `make dmg` on a Mac, `scripts/package-windows.sh` in Git Bash on Windows.
+
+**The installers are not signed.** The first time you open myPal:
+
+- macOS: right-click `myPal.app` and choose Open, then Open again. If macOS still refuses (macOS 15
+  and later), use System Settings › Privacy and Security › Open Anyway, or run
+  `xattr -dr com.apple.quarantine /Applications/myPal.app`.
+- Windows: SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
+
+**First run.** Open Settings › AI model and pick a provider (OpenAI, Gemini, Claude, Ollama, …)
+with its key, for chat and for embeddings. Saving the embeddings choice sets myPal up (the
+ChironDB tables); **Set up myPal** in Settings does the same. Meridian is optional: you need it
+only if you choose it as the provider. On macOS, grant Accessibility when asked (Settings walks
+through it). Your data is in `~/Library/Application Support/mypal` (macOS) or `%APPDATA%\mypal`
+(Windows); ChironDB keeps its files in the `chirondb` folder there.
+
+**Moving your data from the Docker setup.** The installed myPal starts its own ChironDB only
+when nothing answers on its port (7401), so stop the Docker one first:
+
+1. In the Docker-backed myPal: Settings › Export, and save the file.
+2. `docker compose stop chirondb`
+3. Quit myPal and open it again; it starts the bundled ChironDB.
+4. Settings › Import, and pick the exported file.
+
+## Quickstart (from source)
 
 Needs Docker (Docker Desktop, OrbStack or Colima), Rust, Node 18+ and the Xcode command line tools.
 
@@ -126,17 +163,18 @@ every text in every view against its background in each theme (at least 4.5:1) a
 Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
 The test results:
 
-- unit and property tests: 56/56 (2026-12-18, with the provider presets, auth headers, re-embed decision and the language list), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
+- unit and property tests: 61/61 (2026-12-18, `cargo test --workspace`: 43 in mypal-core, 18 in mypal-agent; 56/56 earlier that day, before the sidecar and Windows tests), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
 - the CLI-vs-API differential test: 50/50 (2026-12-17, also with Gemini); 47/47 on 2026-12-18 on the demo store, which has no goal (three progress checks are per goal);
 - the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks); 2026-12-18 on the demo store: 20 of 21 with the new AI model and language steps, the goals step skipped because that store has no goal;
 - the stack smoke test: 21/21 (2026-12-18);
+- the packaging smoke (bundled ChironDB): 5/5 on this Mac against the binaries inside the release `myPal.app` from `myPal.dmg` (2026-12-18), and in CI on macos-latest and on windows-latest against the files the NSIS installer put in `%LOCALAPPDATA%\myPal` (https://github.com/KevinC76/myPal/actions/runs/50238597352);
 - the agent in Chrome: 32/32 (2026-12-18, after the provider change);
 - the agent end-to-end test in TextEdit: 18/18 (2026-12-17, with the badge step; the `have -> has` pattern unsuppressed for the run);
 - the agent in Chrome: 30/30 (2026-12-17, after fixing the two defects QA found: a sentence typed again in the same field was not checked again, and the badge state was not updated when focus left the field); 32/32 in QA's final pass on the merged branch, with the `have -> has` pattern unsuppressed for the run;
 - the overlay seen on screen (QA final pass, TextEdit): red, mauve and blue underlines, the canvas chip and the pink badge;
 - the latest acceptance test by Claude Code (run 7, 2026-12-17, Gemini): 46 of 55 criteria pass, 0 partial, 3 failing (those two browser steps and that suite's exit), 6 not exercised. QA verdict: `tests/results/qa-2026-12-17.md`. Reports are in
-[tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
-install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
+[tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (the `.dmg` and the NSIS `.exe` are unsigned;
+no LaunchAgent install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
 repository), testing on a test host, and the license files for publishing.
 
 - [Requirements](docs/requirements.md) — what it does, acceptance criteria, targets, phases.
