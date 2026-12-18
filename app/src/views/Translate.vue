@@ -10,6 +10,17 @@ const names = Object.fromEntries(targets)
 const to = computed(() => route.value.query.to ?? 'en')
 const formality = computed(() => route.value.query.formality ?? 'default')
 
+// Target language as a searchable field: the platform's datalist filters as you type; a name or
+// code that matches is applied, anything else puts the current language back.
+const toText = ref(names[to.value] ?? to.value)
+watch(to, (c) => { toText.value = names[c] ?? c })
+function pickTarget() {
+  const q = toText.value.trim().toLowerCase()
+  const hit = targets.find(([c, n]) => n.toLowerCase() === q || c === q)
+  if (hit) setQuery({ to: hit[0] })
+  toText.value = names[hit?.[0] ?? to.value] ?? to.value
+}
+
 const source = ref('')
 const result = ref<Translation | null>(null)
 const busy = ref(false)
@@ -75,9 +86,8 @@ async function copy() {
     <div class="toolbar">
       <label class="field field--inline">
         <span>Into</span>
-        <select name="to" :value="to" @change="setQuery({ to: ($event.target as HTMLSelectElement).value })">
-          <option v-for="[c, n] in targets" :key="c" :value="c">{{ n }}</option>
-        </select>
+        <input v-model="toText" name="to" type="text" list="to-langs" autocomplete="off" spellcheck="false" placeholder="Search a language" @focus="($event.target as HTMLInputElement).select()" @change="pickTarget" />
+        <datalist id="to-langs"><option v-for="[c, n] in targets" :key="c" :value="n" /></datalist>
       </label>
       <fieldset class="seg">
         <legend class="visually-hidden">Formality</legend>
