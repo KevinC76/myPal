@@ -46,24 +46,3 @@ jobs:
           key: chirondb-9cbdca6-${{ runner.os }}
       - run: cp target/chirondb/bin/chirondb* target/release/ && scripts/package-smoke.sh target/release
         shell: bash
-      # TEMPORARY diagnosis of "failed to open data dir ... Access is denied" on Windows.
-      - if: failure() && runner.os == 'Windows'
-        shell: bash
-        run: |
-          d="$(cygpath -w "$RUNNER_TEMP")\\cdb-diag"
-          echo "== chirondb.exe direct, data dir $d"
-          RUST_LOG=debug timeout 15 target/chirondb/bin/chirondb.exe --listen-http 127.0.0.1:7451 --listen-grpc 127.0.0.1:7461 --listen-wire 127.0.0.1:7462 --data-dir "$d" 2>&1 | tail -25 || true
-          ls -la "$RUNNER_TEMP" | grep -i cdb || true
-          mkdir -p "$RUNNER_TEMP/diag/src" && cd "$RUNNER_TEMP/diag"
-          printf '[package]\nname = "diag"\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
-          cat > src/main.rs <<'RS'
-          use std::os::windows::fs::OpenOptionsExt;
-          fn main() {
-              let d = std::env::temp_dir();
-              for w in [false, true] {
-                  let r = std::fs::OpenOptions::new().read(true).write(w).custom_flags(0x0200_0000).open(&d).and_then(|f| f.sync_all());
-                  println!("directory sync_all (FILE_FLAG_BACKUP_SEMANTICS, write={w}): {r:?}");
-              }
-          }
-          RS
-          cargo run -q
