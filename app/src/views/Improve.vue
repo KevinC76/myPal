@@ -49,6 +49,14 @@ async function dismiss(s: Span) {
 }
 
 const empty = computed(() => !text.value.trim())
+
+// A rewrite is copied for use elsewhere; the button says so for 1.5 s.
+const copied = ref<number | null>(null)
+async function copy(r: string, i: number) {
+  await navigator.clipboard.writeText(r)
+  copied.value = i
+  setTimeout(() => { if (copied.value === i) copied.value = null }, 1500)
+}
 </script>
 
 <template>
@@ -93,7 +101,7 @@ const empty = computed(() => !text.value.trim())
         <li v-for="(r, i) in rewrites" :key="i" class="fix-row">
           <p>{{ r }}</p>
           <div class="actions">
-            <button type="button" class="btn btn--quiet btn--s" @click="text = r; rewrites = null">Use this</button>
+            <button type="button" class="btn btn--quiet btn--s" @click="copy(r, i)">{{ copied === i ? 'Copied' : 'Copy' }}</button>
           </div>
         </li>
       </ul>

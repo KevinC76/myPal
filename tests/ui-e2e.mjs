@@ -32,7 +32,8 @@ const before = { mistakes: new Set((await api('/mistakes?limit=100000')).map((m)
 const cfg0 = await api('/config')
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] })
+const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
 await page.addInitScript(pageHelpers)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -126,15 +127,18 @@ try {
     }
     expect(JSON.stringify(outcomes) === '["accepted","dismissed"]', `recorded ${outcomes}`)
   })
-  await step('improve: rewrite and use it', async () => {
+  await step('improve: rewrite and copy it', async () => {
     const box = page.getByRole('textbox', { name: 'Text' })
-    await box.fill('i think we should maybe meet tomorrow if you can')
+    const typed = 'i think we should maybe meet tomorrow if you can'
+    await box.fill(typed)
     await page.locator('label[for="tformal"]').click()
     await page.getByRole('button', { name: 'Rewrite' }).click()
-    await page.getByRole('button', { name: 'Use this' }).first().waitFor(LLM)
+    await page.getByRole('button', { name: 'Copy', exact: true }).first().waitFor(LLM)
     const r = await page.locator('.fix-row p').first().textContent()
-    await page.getByRole('button', { name: 'Use this' }).first().click()
-    expect((await box.inputValue()) === r, 'rewrite not used')
+    await page.getByRole('button', { name: 'Copy', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Copied', exact: true }).waitFor()
+    expect((await clipboard()) === r, 'rewrite not copied')
+    expect((await box.inputValue()) === typed, 'copying changed the text')
   })
 
   await step('translate: as you type, detected source', async () => {
@@ -142,6 +146,14 @@ try {
     await page.locator('#tr-src').fill('Where is the train station?')
     await page.locator('.out-text .word').first().waitFor(LLM)
     expect(/Detected: English/.test(await page.locator('label[for="tr-src"]').textContent()), 'source not detected')
+  })
+  await step('translate: copy icon copies the translation', async () => {
+    const btn = page.getByRole('button', { name: 'Copy translation' })
+    expect(await btn.locator('svg').count() === 1, 'copy is not an icon')
+    await btn.click()
+    await page.getByRole('button', { name: 'Copied' }).waitFor()
+    const shown = (await page.locator('.out-text').textContent()).trim()
+    expect((await clipboard()).trim() === shown, 'translation not copied')
   })
   await step('translate: search the target language', async () => {
     const into = page.locator('input[name="to"]')

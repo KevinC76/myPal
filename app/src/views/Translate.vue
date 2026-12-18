@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Check, Copy } from '@lucide/vue'
 import { api, LANGUAGES } from '../api'
 import { route, setQuery } from '../route'
 
@@ -116,7 +117,8 @@ async function copy() {
           </p>
         </div>
         <div v-if="result" class="pane__foot">
-          <button type="button" class="btn btn--quiet btn--s" @click="copy">{{ copied ? 'Copied' : 'Copy' }}</button>
+          <button type="button" class="icon-btn" :aria-label="copied ? 'Copied' : 'Copy translation'" :title="copied ? 'Copied' : 'Copy translation'" @click="copy"><component :is="copied ? Check : Copy" aria-hidden="true" /></button>
+          <span class="visually-hidden" role="status">{{ copied ? 'Copied' : '' }}</span>
         </div>
       </div>
     </div>
