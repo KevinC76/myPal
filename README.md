@@ -39,6 +39,10 @@ after their run. Or build them: `make dmg` on a Mac, `scripts/package-windows.sh
   it. On macOS 14 and earlier, right-click `myPal.app` › Open, then Open again, also works.
 - Windows: SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
 
+**One user per Mac or PC.** myPal's ports (7410 for the agent, 7401 for ChironDB) are per
+machine, not per account. If a second account on the same machine opens myPal while the first
+account's myPal runs, it sees the first account's myPal and data. Use myPal from one account only.
+
 **Upgrading.** Quit myPal first (menu bar on macOS, tray on Windows), then install the new
 version over the old one. Your data and settings stay. On Windows the installer also stops a
 myPal that is still running.
