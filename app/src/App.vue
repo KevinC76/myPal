@@ -7,7 +7,8 @@ import Translate from './views/Translate.vue'
 import Improve from './views/Improve.vue'
 import Goals from './views/Goals.vue'
 import Settings from './views/Settings.vue'
-import { Languages, PenLine, Settings as SettingsIcon, SpellCheck, Target } from '@lucide/vue'
+import Tour from './components/Tour.vue'
+import { CircleQuestionMark, Languages, PenLine, Settings as SettingsIcon, SpellCheck, Target } from '@lucide/vue'
 
 const views = { mistakes: Mistakes, translate: Translate, improve: Improve, goals: Goals, settings: Settings }
 // Settings is the last sidebar item, pinned to the bottom (last in the narrow bar); the status tag at the top right also opens it.
@@ -20,6 +21,7 @@ const nav = [
 const current = computed(() => views[route.value.view as keyof typeof views] ?? Mistakes)
 
 const status = ref<Status | null>(null)
+const tour = ref<InstanceType<typeof Tour>>()
 const failed = ref('')
 async function refresh() {
   try { status.value = await api<Status>('/status'); failed.value = '' }
@@ -57,6 +59,7 @@ const needsSetup = computed(() => status.value && (!status.value.llm_key || !sta
     <div>
       <div class="topbar">
         <a class="tag" :class="`tag--${stack.kind}`" href="#/settings">{{ stack.text }}</a>
+        <button type="button" class="icon-btn icon-btn--bare" aria-label="Show the tutorial" title="Show the tutorial" @click="tour?.open()"><CircleQuestionMark aria-hidden="true" /></button>
       </div>
       <main class="container screen">
         <p v-if="needsSetup && route.view !== 'settings'" class="notice">
@@ -68,5 +71,6 @@ const needsSetup = computed(() => status.value && (!status.value.llm_key || !sta
         <component :is="current" :status="status" @changed="refresh" />
       </main>
     </div>
+    <Tour ref="tour" />
   </div>
 </template>

@@ -35,6 +35,13 @@
   .topbar, .screen { --gutter: var(--space-lg); padding-inline: var(--space-lg); }
 }
 @media (prefers-reduced-motion: reduce) { .nav a, .nav-end, .icon-btn { transition: none; } }
+.icon-btn--bare { border: 0; padding: 0; background: transparent; cursor: pointer; }
+
+/* First-run tutorial */
+.tour { width: min(28rem, calc(100% - 2 * var(--space-lg))); padding: var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper); color: var(--color-ink); }
+.tour[open] { display: grid; gap: var(--space-md); }
+.tour__text { font-size: var(--text-lg); min-height: 3lh; }
+.tour::backdrop { background: var(--color-scrim); }
 
 /* Type helpers */
 .muted { color: var(--color-muted); }

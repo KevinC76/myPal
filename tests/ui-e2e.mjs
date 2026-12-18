@@ -35,6 +35,8 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true })
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] })
 const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
 await page.addInitScript(pageHelpers)
+const tourSeen = () => localStorage.setItem('mypal-tour', 'seen')
+await page.addInitScript(tourSeen)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -255,6 +257,7 @@ try {
     const winCtx = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', viewport: { width: 1280, height: 800 } })
     try {
       const w = await winCtx.newPage()
+      await w.addInitScript(tourSeen)
       await w.goto(`${BASE}/#/settings`)
       await w.locator('#s-ax').waitFor()
       await w.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
@@ -274,7 +277,7 @@ try {
     expect(await page.locator('.side a').last().getAttribute('href') === '#/settings', 'Settings is not the last sidebar link')
     const gap = await page.evaluate(() => document.querySelector('.side').getBoundingClientRect().bottom - document.querySelector('.side a[href="#/settings"]').getBoundingClientRect().bottom)
     expect(gap <= 25, `Settings sits ${gap}px above the sidebar's bottom`)
-    expect(await page.locator('.topbar .icon-btn').count() === 0, 'gear still in the top bar')
+    expect(await page.locator('.topbar a.icon-btn, .topbar .lucide-settings').count() === 0, 'gear still in the top bar')
     expect(await page.locator('.topbar .tag').isVisible() && await page.locator('.topbar .tag').getAttribute('href') === '#/settings', 'status tag missing or not linking to Settings')
     await page.setViewportSize({ width: 800, height: 800 })
     const last = await page.evaluate(() => {
@@ -371,6 +374,63 @@ try {
     }
     await use('mypal')
     expect(!fails.length, fails.join('; '))
+  })
+  await step('tour: first run, steps, Escape, reopen', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    try {
+      const t = await ctx.newPage()
+      await t.addInitScript(pageHelpers)
+      t.on('pageerror', (e) => errors.push(e.message))
+      await t.goto(`${BASE}/#/mistakes`)
+      const dialog = t.locator('dialog.tour')
+      const button = (name) => dialog.getByRole('button', { name, exact: true })
+      await dialog.waitFor({ timeout: 5000 })
+      const texts = []
+      for (let i = 1; i <= 5; i++) {
+        texts.push(await dialog.locator('.tour__text').innerText())
+        expect((await dialog.innerText()).includes(`Step ${i} of 5`), `no "Step ${i} of 5"`)
+        if (i < 5) await button('Next').click()
+      }
+      expect(new Set(texts).size === 5 && texts[1].includes('Bring your own AI key') && texts[2].includes('Accessibility'), `steps: ${texts.join(' / ')}`)
+      await button('Back').click()
+      expect(await dialog.locator('.tour__text').innerText() === texts[3], 'Back does not go back')
+      for (const theme of ['mypal', 'light', 'dark']) {
+        await t.evaluate((v) => { if (v === 'mypal') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v }, theme)
+        await t.waitForTimeout(300)
+        const low = await t.evaluate(() => contrastFailures().filter(Boolean))
+        expect(!low.length, `${theme}: ${low.join('; ')}`)
+      }
+      await t.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      await t.reload()
+      await t.locator('main.screen > *').first().waitFor()
+      expect(!(await dialog.isVisible()), 'the tutorial came back after it was closed')
+      await t.getByRole('button', { name: 'Show the tutorial' }).click()
+      await dialog.waitFor()
+      expect((await dialog.innerText()).includes('Step 1 of 5'), 'reopened tutorial does not start at step 1')
+      for (let i = 1; i < 5; i++) await button('Next').click()
+      await button('Done').click()
+      await dialog.waitFor({ state: 'hidden' })
+    } finally { await ctx.close() }
+  })
+  await step('tour: Windows copy, and blocked storage does not break the app', async () => {
+    const ctx = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', viewport: { width: 1280, height: 800 } })
+    try {
+      const t = await ctx.newPage()
+      const own = []
+      t.on('pageerror', (e) => own.push(e.message))
+      await t.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new Error('storage blocked') } }))
+      await t.goto(`${BASE}/#/mistakes`)
+      const dialog = t.locator('dialog.tour')
+      await dialog.waitFor({ timeout: 5000 })
+      for (let i = 1; i < 3; i++) await dialog.getByRole('button', { name: 'Next', exact: true }).click()
+      const text = await dialog.locator('.tour__text').innerText()
+      expect(text.includes('Improve view') && !text.includes('Accessibility'), `Windows step 3: ${text}`)
+      await dialog.getByRole('button', { name: 'Skip', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await t.locator('main.screen > *').first().waitFor()
+      expect(!own.length, own.join(' | '))
+    } finally { await ctx.close() }
   })
   await step('no page errors', async () => expect(!errors.length, errors.join(' | ')))
 } finally {

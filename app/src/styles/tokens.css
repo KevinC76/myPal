@@ -25,6 +25,7 @@
   --font-outlier: "IBM Plex Mono", ui-monospace, monospace;
   --radius-card: 12px; --radius-pill: 999px; --rule-hair: 1px;
   --shadow-card: 0 20px 40px oklch(20% 0 0 / 0.16);
+  --color-scrim: rgb(0 0 0 / 0.45);
   --tracking-display: -0.04em; --display-weight: 700;
 }
 
