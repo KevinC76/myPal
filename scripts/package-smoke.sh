@@ -2,20 +2,24 @@
 # Packaging smoke: the agent starts the ChironDB bundled next to it, reuses one that answers,
 # restarts it when it dies, and stops only the one it started.
 #
-#   cargo build -p mypal-agent && cp target/chirondb/bin/chirondb target/debug/ && scripts/package-smoke.sh target/debug
+#   scripts/build-chirondb.sh && cargo build -p mypal-agent && scripts/package-smoke.sh target/debug target/chirondb/bin
 #
-# DIR holds mypal-agent[.exe] and chirondb[.exe]. Runs on macOS and Git Bash (Windows).
+# AGENT_DIR holds mypal-agent[.exe], CHIRONDB_DIR (default AGENT_DIR) chirondb[.exe]. Both are
+# copied into the temp dir and run from there: a chirondb left next to a dev agent would make it
+# start its own ChironDB whenever Docker's 7401 is down. Runs on macOS and Git Bash (Windows).
 # Uses a temp MYPAL_HOME, ChironDB on 7431 (gRPC 7441, wire 7442) and agents on 7433/7434 only;
 # it never touches another ChironDB (e.g. Docker on 7401): kills match the temp dir only.
 set -uo pipefail
 
-DIR=${1:?usage: scripts/package-smoke.sh DIR}
+DIR=${1:?usage: scripts/package-smoke.sh AGENT_DIR [CHIRONDB_DIR]}
+CDIR=${2:-$DIR}
 EXE=; WIN=; case $(uname -s) in MINGW* | MSYS* | CYGWIN*) EXE=.exe; WIN=1 ;; esac
-AGENT="$DIR/mypal-agent$EXE"
-[ -x "$AGENT" ] && [ -x "$DIR/chirondb$EXE" ] || { echo "FAIL: need $AGENT and $DIR/chirondb$EXE"; exit 1; }
+[ -f "$DIR/mypal-agent$EXE" ] && [ -f "$CDIR/chirondb$EXE" ] || { echo "FAIL: need $DIR/mypal-agent$EXE and $CDIR/chirondb$EXE"; exit 1; }
 
 TMP=$(mktemp -d)
-TAG=$(basename "$TMP") # unique: only our ChironDB has it in its command line (--data-dir)
+TAG=$(basename "$TMP") # unique: only this run's processes have it in their command line
+mkdir "$TMP/bin" && cp "$DIR/mypal-agent$EXE" "$CDIR/chirondb$EXE" "$TMP/bin/"
+AGENT="$TMP/bin/mypal-agent$EXE"
 HOME_DIR="$TMP/my pal"
 [ -n "$WIN" ] && HOME_DIR="$(cygpath -m "$TMP")/my pal" # native Windows path for the agent
 mkdir -p "$TMP/my pal"
@@ -25,12 +29,12 @@ C=http://127.0.0.1:7431
 J='content-type: application/json'
 STEPS=5; pass=0; PIDS=()
 
-# PIDs of the ChironDB started for this run (command line contains the temp dir).
+# PIDs of the ChironDB started for this run (its path is in the temp dir; agents excluded).
 chiron_pids() {
   if [ -n "$WIN" ]; then
     powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='chirondb.exe'\" | Where-Object { \$_.CommandLine -like '*$TAG*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r'
   else
-    pgrep -f -- "$TAG" || true
+    pgrep -f -- "$TAG/bin/chirondb" || true
   fi
 }
 kill_chiron() {
