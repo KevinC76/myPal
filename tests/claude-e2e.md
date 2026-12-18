@@ -22,8 +22,8 @@ Environment (already running):
   which in the report), so wording varies; judge behaviour, not exact text.
 
 Features and what to verify (acceptance criteria from docs/requirements.md):
-- F8 stack: smoke test passes; `mypal init` is idempotent; `mypal status` shows both services ok,
-  a Meridian key, embed_dim > 0 and demo_mode false; the API rejects a request without the token
+- F8 stack: smoke test passes; `mypal init` is idempotent; `mypal status` shows `chirondb.ok` and
+  `llm.ok`, `llm_key` true, embed_dim > 0 and demo_mode false; the API rejects a request without the token
   (401) and a non-loopback Host header (403).
 - F1 check: `mypal check` on an English and an Indonesian sentence with mistakes returns spans
   whose offset/length (UTF-16) point at `original` inside the text; a correct sentence returns no
@@ -51,18 +51,22 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   `mypal words ""` returns `{"words": []}`; `POST /api/words {text}` agrees with the CLI;
   `mypal words` records nothing (`mypal mistakes --limit 1` is unchanged). `suggest_words` is on
   by default and `mypal config set suggest_words false` persists (restore it after).
-- F8 embedding size change (F8-AC10). Never against the ChironDB on 7401. Start a throwaway one:
+- F8 embeddings change (F8-AC10). Never against the ChironDB on 7401. Start a throwaway one:
   `docker run -d --name mypal-qa-chirondb -p 127.0.0.1:7403:7401 -e CHIRONDB_ALLOW_INSECURE_NON_LOOPBACK=true kevinchiputra/chirondb:0.7.5`,
   and use a new `MYPAL_HOME=$(mktemp -d)` with `mypal config set chirondb_url http://127.0.0.1:7403`
-  for every command of this item. (a) Empty store: `mypal init`; recreate `mypal_patterns` at size 3
+  for every command of this item. (a) `mypal init`, then `mypal check "She go home." --record accepted`;
+  a second `mypal init` reports `reembedded: 0`. (b) Recreate `mypal_patterns` at size 3
   (`DELETE http://127.0.0.1:7403/v1/collections/mypal_patterns`, then `POST /v1/collections`
   `{"name":"mypal_patterns","vector_dim":3,"metric":"cosine","shards":1,"replicas":1}`); `mypal init`
-  succeeds and `GET /v1/collections` shows both collections back at the real size. (b) With data: `mypal check "She go home." --record accepted`, then
-  `mypal config set embed_dim 3` and `mypal init`: it exits non-zero, names both sizes and prints the
-  recovery commands; the collections, `mypal export` and the config are unchanged. Run the printed
-  commands (with `embed_dim` still 3): they all succeed and `mypal mistakes` lists the mistake.
-  (c) A new `MYPAL_HOME` (embed_dim 0) against that store with one collection recreated at size 3
-  is refused the same way. Remove the container and its home after.
+  succeeds with `reembedded` 1, `GET /v1/collections` shows both collections at the real size, and
+  `mypal mistakes` and `mypal patterns` still list the mistake and its pattern. (c) `mypal config set
+  embed_model <another model id>` and `mypal config set embed_provider custom` with `embed_url`
+  pointing at the same embeddings server (or keep the model and change only `embed_url`): `mypal
+  init` re-embeds again. Remove the container and its home after.
+- F7 AI provider (F7-AC8 to AC12): `GET /api/providers` lists the nine presets with `key_set` and no
+  key; `mypal config set embed_provider deepseek` and `chat_provider nope` are refused;
+  `GET /api/models?provider=meridian&url=` returns `ids`; `GET /api/languages` returns 70 codes;
+  `node tests/ui-e2e.mjs` steps "settings: languages…" and "settings: AI model…" pass.
 - F9 brand v2 and layout: `node tests/ui-e2e.mjs` steps "brand" (every text at least 4.5:1 in light
   and dark, focus ring at least 3:1, the four anchors `#FBEBDA #F8BED7 #C092AD #92745B` in
   `app/src/styles/tokens.css`, no colour literal elsewhere in `app/src`), "shell" (Settings is the

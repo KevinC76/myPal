@@ -126,10 +126,7 @@ impl Pal {
             m.pattern_id = self.link_pattern(&m).await?;
             // It came back: no longer mastered. (No table before `mypal init`: nothing to clear.)
             let _ = self.db.exec("DELETE FROM mastered WHERE id = $1", vec![m.pattern_id.clone().into()]).await;
-            let v = self.llm.embed(&m.corrected_sentence).await?;
-            let payload = json!({"text": m.corrected_sentence, "lang": m.lang, "category": m.category,
-                                 "pattern_id": m.pattern_id, "mistake_id": m.id});
-            self.db.upsert(SENTENCES, &m.id, &v, payload).await?;
+            self.upsert_sentence(&m).await?;
         }
         self.insert_mistake(&m).await?;
         Ok(m)
@@ -196,6 +193,14 @@ impl Pal {
             )
             .await?;
         Ok(extract_json(&reply).and_then(|v| v["same_rule"].as_bool()).unwrap_or(false))
+    }
+
+    /// The corrected sentence's vector (similar-sentence search, correct-usage examples).
+    pub(crate) async fn upsert_sentence(&self, m: &Mistake) -> Result<()> {
+        let v = self.llm.embed(&m.corrected_sentence).await?;
+        let payload = json!({"text": m.corrected_sentence, "lang": m.lang, "category": m.category,
+                             "pattern_id": m.pattern_id, "mistake_id": m.id});
+        self.db.upsert(SENTENCES, &m.id, &v, payload).await
     }
 
     pub(crate) async fn upsert_pattern_vector(&self, id: &str, lang: &str, category: &str, description: &str) -> Result<()> {

@@ -55,6 +55,10 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/goals/{id}/progress", get(progress))
         .route("/drills/{id}/answer", post(answer))
         .route("/config", get(config).put(set_config))
+        .route("/providers", get(providers))
+        .route("/providers/{id}/key", axum::routing::put(set_key).delete(delete_key))
+        .route("/models", get(models))
+        .route("/languages", get(languages))
         .route("/delete", post(delete))
         .route("/export", get(export))
         .route("/import", post(import))
@@ -283,6 +287,77 @@ struct Ans {
 
 async fn answer(State(s): S, Path(id): Path<String>, Json(b): Json<Ans>) -> R {
     ok(s.pal.read().await.answer(&id, &b.response).await)
+}
+
+/// The presets (F7-AC8) and whether each has a key; a key itself is never returned.
+async fn providers(State(s): S) -> R {
+    let url = s.pal.read().await.cfg.meridian_url.clone();
+    let list: Vec<Value> = mypal_core::provider::PRESETS
+        .iter()
+        .map(|p| {
+            let mut v = serde_json::to_value(p).unwrap_or_default();
+            v["key_set"] = mypal_core::secrets::get(&mypal_core::provider::key_account(p.id, &url)).is_some().into();
+            v
+        })
+        .collect();
+    ok(Ok(list))
+}
+
+#[derive(Deserialize)]
+struct Key {
+    key: String,
+}
+
+/// Store a provider key in the Keychain, then rebuild the clients so it is used at once.
+async fn set_key(State(s): S, Path(id): Path<String>, Json(b): Json<Key>) -> R {
+    if mypal_core::provider::preset(&id).is_none() {
+        return bad(format!("unknown provider {id}"));
+    }
+    let key = b.key.trim();
+    if key.is_empty() {
+        return bad("the key is empty".into());
+    }
+    let mut pal = s.pal.write().await;
+    if let Err(e) = mypal_core::secrets::set(&mypal_core::provider::key_account(&id, &pal.cfg.meridian_url), key) {
+        return bad(format!("{e:#}"));
+    }
+    pal.reload();
+    ok(Ok(json!({"provider": id, "key_set": true})))
+}
+
+async fn delete_key(State(s): S, Path(id): Path<String>) -> R {
+    if mypal_core::provider::preset(&id).is_none() {
+        return bad(format!("unknown provider {id}"));
+    }
+    let mut pal = s.pal.write().await;
+    mypal_core::secrets::delete(&mypal_core::provider::key_account(&id, &pal.cfg.meridian_url));
+    pal.reload();
+    ok(Ok(json!({"provider": id, "key_set": false})))
+}
+
+#[derive(Deserialize)]
+struct ModelsOf {
+    provider: String,
+    #[serde(default)]
+    url: String,
+}
+
+/// The models a provider lists, with its stored key, before it is saved as chat or embeddings
+/// provider. A refusal is not an API error: the UI then takes a typed model id.
+async fn models(State(s): S, Query(q): Query<ModelsOf>) -> R {
+    if mypal_core::provider::preset(&q.provider).is_none() {
+        return bad(format!("unknown provider {}", q.provider));
+    }
+    let meridian_url = s.pal.read().await.cfg.meridian_url.clone();
+    let e = mypal_core::provider::Endpoint::resolve(&q.provider, &q.url, "", &meridian_url);
+    match e.models().await {
+        Ok(ids) => ok(Ok(json!({"ids": ids}))),
+        Err(e) => ok(Ok(json!({"ids": [], "error": format!("{e:#}")}))),
+    }
+}
+
+async fn languages() -> R {
+    ok(Ok(mypal_core::languages()))
 }
 
 async fn config(State(s): S) -> R {

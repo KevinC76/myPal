@@ -133,12 +133,12 @@ async fn health_loop(s: Arc<Shared>) {
         s.refresh_config().await;
         let st = s.pal.read().await.status().await;
         let chiron = st["chirondb"]["ok"] == true;
-        let meridian = st["meridian"]["ok"] == true;
+        let meridian = st["llm"]["ok"] == true;
         let line = match (chiron, meridian) {
             (true, true) if st["demo_mode"] == true => "Demo mode — no LLM provider configured".to_string(),
             (true, true) => format!("Stack OK · {} mistakes remembered", st["counts"]["mistakes"]),
             (false, _) => "ChironDB down — run: docker compose up -d".to_string(),
-            (_, false) => "Meridian down — run: docker compose up -d".to_string(),
+            (_, false) => format!("AI provider down — {}", st["llm"]["fix"].as_str().unwrap_or("check Settings")),
         };
         if chiron && meridian && st["queued"].as_u64().unwrap_or(0) > 0 {
             let _ = s.pal.read().await.flush_queue().await;

@@ -184,11 +184,37 @@ try {
     await page.waitForTimeout(600)
     expect((await api('/config')).categories.includes('style') === was, 'not restored')
   })
-  await step('settings: languages save', async () => {
-    await page.locator('input[name="languages"]').fill(cfg0.languages.join(', '))
-    await page.locator('input[name="languages"]').press('Enter')
+  await step('settings: languages are a scrolling checkbox list that persists', async () => {
+    const box = page.locator('.checks-scroll')
+    await box.waitFor()
+    const n = await box.locator('input[type="checkbox"]').count()
+    expect(n >= 60, `${n} languages listed`)
+    const { client, scroll } = await box.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }))
+    expect(scroll > client && client <= 240, `box ${client}px tall of ${scroll}px: not a scroll box`)
+    const ja = page.locator('input[name="lang-ja"]')
+    const was = await ja.isChecked()
+    await ja.scrollIntoViewIfNeeded()
+    await ja.setChecked(!was)
     await page.waitForTimeout(600)
-    expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages changed')
+    expect((await api('/config')).languages.includes('ja') === !was, 'Japanese not saved')
+    await ja.setChecked(was)
+    await page.waitForTimeout(600)
+    expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages not restored')
+  })
+  await step('settings: AI model lists every provider, embeddings only those with embeddings', async () => {
+    const chat = await page.locator('select[name="chat-provider"] option').allTextContents()
+    for (const p of ['GaussMeridian', 'OpenAI', 'Google Gemini', 'Anthropic Claude', 'DeepSeek', 'OpenRouter', 'Ollama', 'vLLM', 'Custom (OpenAI-compatible)'])
+      expect(chat.includes(p), `chat has no ${p}`)
+    const embed = await page.locator('select[name="embed-provider"] option').allTextContents()
+    expect(!embed.includes('Anthropic Claude') && !embed.includes('DeepSeek'), 'embeddings offer a provider without embeddings')
+    await page.locator('select[name="chat-provider"]').selectOption('custom')
+    expect(await page.locator('input[name="chat-url"]').getAttribute('required') !== null, 'Custom needs a base URL')
+    await page.locator('select[name="chat-provider"]').selectOption(cfg0.chat_provider)
+    const listed = await api(`/models?provider=${cfg0.chat_provider}&url=`)
+    expect(Array.isArray(listed.ids), 'no model list answer')
+    const keys = await api('/providers')
+    expect(keys.every((p) => !('key' in p) && typeof p.key_set === 'boolean'), 'a key leaks through /providers')
+    expect((await api('/config')).chat_provider === cfg0.chat_provider, 'picking a provider saved it without the button')
   })
   await step('shell: Settings is the last sidebar item, at the bottom', async () => {
     await page.goto(`${BASE}/#/mistakes`)
@@ -231,16 +257,17 @@ try {
     await page.goto(`${BASE}/#/settings`)
     await page.locator('section.setting').first().waitFor()
     const fails = await page.evaluate(() => [...document.querySelectorAll('section.setting')].flatMap((sec) => {
-      const sel = 'h2, dl > div, fieldset, label.field, label.check, button, label.btn, p, .tag'
-      // A fieldset of checkboxes is checked through its checkboxes; a tag inside its sentence counts as sharing its row.
-      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !(el.matches('fieldset') && el.querySelector(sel)))
+      const sel = 'h2, h3, dl > div, fieldset, .checks-scroll, label.field, label.check, button, label.btn, p, .tag'
+      // A fieldset of checkboxes is checked through its checkboxes, the language scroll box as one item;
+      // a tag inside its sentence counts as sharing its row.
+      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !(el.matches('fieldset') && el.querySelector(sel)) && !el.parentElement.closest('.checks-scroll'))
       const out = []
       items.forEach((el, i) => {
         const prev = items[i - 1]
         if (prev && el.getBoundingClientRect().top < prev.getBoundingClientRect().bottom - 1) out.push(`${sec.id || sec.getAttribute('aria-labelledby')}: "${el.textContent.trim().slice(0, 20)}" shares a row with "${prev.textContent.trim().slice(0, 20)}"`)
       })
       const w = sec.getBoundingClientRect().width
-      for (const f of sec.querySelectorAll('label.field input, label.field textarea')) if (f.getBoundingClientRect().width < w - 2) out.push(`${f.name} is ${Math.round(f.getBoundingClientRect().width)}px of ${Math.round(w)}px`)
+      for (const f of sec.querySelectorAll('label.field input, label.field select, label.field textarea')) if (f.getBoundingClientRect().width < w - 2) out.push(`${f.name} is ${Math.round(f.getBoundingClientRect().width)}px of ${Math.round(w)}px`)
       return out
     }))
     expect(!fails.length, fails.join('; '))

@@ -31,9 +31,17 @@ ChironDB schema the first time. Then grant myPal **Accessibility** access when m
 > The `kevinchiputra/chirondb:0.7.5` image is not published yet; until it is, build it from the
 > ChironDB OSS repository at release 0.7.5 (see `docs/requirements.md`, Risks).
 
-### An LLM for Meridian
+### An LLM
 
-Without a provider Meridian answers from its mock provider and the app shows **demo mode**. Pick one:
+Settings › AI model picks the provider for chat and, separately, for embeddings: GaussMeridian
+(the default), OpenAI, Google Gemini, Anthropic Claude, DeepSeek, OpenRouter, Ollama, vLLM, or
+Custom for any other OpenAI-compatible API (Token Router, a gateway of your own). Keys go to the
+macOS Keychain; the model field lists the provider's own models. Claude and DeepSeek have no
+embeddings API, so pick another provider for embeddings. Changing embeddings rebuilds the stored
+vectors from your data; nothing is deleted.
+
+With Meridian and no provider behind it, Meridian answers from its mock provider and the app
+shows **demo mode**. Give Meridian a model:
 
 - **A provider key** in `.env` (Gemini is the one Meridian 3.0.0 routes reliably), then
   `docker compose up -d meridian`.
@@ -118,10 +126,11 @@ every text in every view against its background in each theme (at least 4.5:1) a
 Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
 The test results:
 
-- unit and property tests: 52/52 (2026-12-17), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
-- the CLI-vs-API differential test: 50/50 (2026-12-17, also with Gemini);
-- the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks);
-- the stack smoke test: 21/21 (2026-12-17);
+- unit and property tests: 56/56 (2026-12-18, with the provider presets, auth headers, re-embed decision and the language list), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
+- the CLI-vs-API differential test: 50/50 (2026-12-17, also with Gemini); 47/47 on 2026-12-18 on the demo store, which has no goal (three progress checks are per goal);
+- the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks); 2026-12-18 on the demo store: 20 of 21 with the new AI model and language steps, the goals step skipped because that store has no goal;
+- the stack smoke test: 21/21 (2026-12-18);
+- the agent in Chrome: 32/32 (2026-12-18, after the provider change);
 - the agent end-to-end test in TextEdit: 18/18 (2026-12-17, with the badge step; the `have -> has` pattern unsuppressed for the run);
 - the agent in Chrome: 30/30 (2026-12-17, after fixing the two defects QA found: a sentence typed again in the same field was not checked again, and the badge state was not updated when focus left the field); 32/32 in QA's final pass on the merged branch, with the `have -> has` pattern unsuppressed for the run;
 - the overlay seen on screen (QA final pass, TextEdit): red, mauve and blue underlines, the canvas chip and the pink badge;
