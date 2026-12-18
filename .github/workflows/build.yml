@@ -26,7 +26,7 @@ jobs:
           node-version: 22
       # Windows needs no Accessibility; macOS runners run only the headless tests.
       - run: cargo test -p mypal-core -p mypal-agent
-      # mypal-app embeds nothing from app/dist, but tauri's build script needs the directory to exist.
+      # mypal-app: tauri's generate_context! embeds app/dist (frontendDist), so build the UI first.
       - run: npm --prefix app ci && npm --prefix app run build
       - run: cargo build --release -p mypal-agent -p mypal-core -p mypal-app
       # Bundled ChironDB (pinned + scripts/chirondb-patches, no jemalloc), then the packaging smoke against the release agent.
