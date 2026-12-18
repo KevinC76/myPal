@@ -108,6 +108,7 @@ start_agent 7433 || fail e "agent did not start again"
 case $(sql "SELECT word FROM pkg_smoke WHERE id = 1") in *kept*) ;; *) fail e "row from (b) lost after restart" ;; esac
 shutdown 7433 >/dev/null
 gone "$C/health" || fail e "7431 still answers after final shutdown"
+gone http://127.0.0.1:7433/ || fail e "agent on 7433 still answers after final shutdown"
 echo "ok e: shutdown stopped ChironDB; row kept across restart"; pass=$((pass + 1))
 
 echo "PASS $pass/$STEPS"
