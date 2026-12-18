@@ -7,6 +7,18 @@ use crate::{
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
+/// What the user can do when ChironDB is down (F10-AC7).
+pub const CHIRON_FIX: &str = "restart myPal (it starts its own ChironDB), or run: docker compose up -d chirondb";
+
+/// What the user can do when the AI provider is down (F10-AC7).
+pub fn llm_fix(uses_meridian: bool) -> &'static str {
+    if uses_meridian {
+        "start Meridian (docker compose up -d meridian), or choose another provider in Settings"
+    } else {
+        "check the provider URL and API key in Settings"
+    }
+}
+
 const TABLES: [(&str, &str); 6] = [
     ("mistakes", "id TEXT PRIMARY KEY, ts INTEGER, lang TEXT, category TEXT, original TEXT, correction TEXT, sentence TEXT, corrected_sentence TEXT, explanation TEXT, app TEXT, outcome TEXT, pattern_id TEXT"),
     ("patterns", "id TEXT PRIMARY KEY, lang TEXT, category TEXT, label TEXT, description TEXT, created INTEGER, suppressed INTEGER"),
@@ -95,9 +107,9 @@ impl Pal {
     pub async fn status(&self) -> Value {
         let chirondb = match self.db.health().await {
             Ok(v) => json!({"ok": true, "version": v}),
-            Err(e) => json!({"ok": false, "error": e.to_string(), "fix": "docker compose up -d chirondb"}),
+            Err(e) => json!({"ok": false, "error": e.to_string(), "fix": CHIRON_FIX}),
         };
-        let fix = if self.llm.uses_meridian() { "docker compose up -d meridian" } else { "check the provider URL and API key in Settings" };
+        let fix = llm_fix(self.llm.uses_meridian());
         let mut llm = json!({"ok": true, "chat_provider": self.llm.chat.provider, "embed_provider": self.llm.embed.provider});
         if let Err(e) = self.llm.health().await {
             llm["ok"] = false.into();
@@ -226,6 +238,15 @@ impl Pal {
 
 #[cfg(test)]
 mod tests {
+    use super::{llm_fix, CHIRON_FIX};
+
+    #[test]
+    fn status_fix_texts_point_to_settings() {
+        assert!(llm_fix(false).contains("Settings"));
+        assert!(llm_fix(true).contains("Settings") && llm_fix(true).contains("docker compose up -d meridian"));
+        assert!(CHIRON_FIX.contains("restart myPal") && CHIRON_FIX.contains("docker compose up -d chirondb"));
+    }
+
     #[test]
     fn embedding_change_rebuilds() {
         use super::needs_rebuild as r;

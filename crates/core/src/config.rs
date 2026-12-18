@@ -84,9 +84,12 @@ impl Default for Config {
     }
 }
 
-/// `$MYPAL_HOME`, else `~/Library/Application Support/mypal`.
+/// `$MYPAL_HOME`, else `~/Library/Application Support/mypal` (macOS) or `%APPDATA%\mypal` (Windows).
 pub fn home() -> PathBuf {
     std::env::var_os("MYPAL_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        #[cfg(windows)]
+        return PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("mypal");
+        #[cfg(not(windows))]
         PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
             .join("Library/Application Support/mypal")
     })
@@ -143,6 +146,15 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn home_is_under_appdata() {
+        // The only test in this crate that reads or writes MYPAL_HOME or APPDATA.
+        std::env::remove_var("MYPAL_HOME");
+        std::env::set_var("APPDATA", r"C:\x");
+        assert_eq!(super::home(), std::path::PathBuf::from(r"C:\x\mypal"));
+    }
+
     #[test]
     fn suggest_words_defaults_on_and_is_settable() {
         let old: super::Config = serde_json::from_str(r#"{"debounce_ms": 500}"#).unwrap();
