@@ -21,7 +21,7 @@ Environment (already running):
 - The LLM sits behind Meridian (a small local model, or Gemini when `GEMINI_API_KEY` is set; say
   which in the report), so wording varies; judge behaviour, not exact text.
 
-Features and what to verify (acceptance criteria from docs/requirements.md):
+Features and what to verify (acceptance criteria):
 - F8 stack: smoke test passes; `mypal init` is idempotent; `mypal status` shows `chirondb.ok` and
   `llm.ok`, `llm_key` true, embed_dim > 0 and demo_mode false; the API rejects a request without the token
   (401) and a non-loopback Host header (403).
@@ -52,7 +52,7 @@ Features and what to verify (acceptance criteria from docs/requirements.md):
   `mypal words` records nothing (`mypal mistakes --limit 1` is unchanged). `suggest_words` is on
   by default and `mypal config set suggest_words false` persists (restore it after).
 - F8 embeddings change (F8-AC10). Never against the ChironDB on 7401. Start a throwaway one:
-  `docker run -d --name mypal-qa-chirondb -p 127.0.0.1:7403:7401 -e CHIRONDB_ALLOW_INSECURE_NON_LOOPBACK=true kevinchiputra/chirondb:0.7.5`,
+  `docker run -d --name mypal-qa-chirondb -p 127.0.0.1:7403:7401 -e CHIRONDB_ALLOW_INSECURE_NON_LOOPBACK=true mypal-chirondb:0.7.5`,
   and use a new `MYPAL_HOME=$(mktemp -d)` with `mypal config set chirondb_url http://127.0.0.1:7403`
   for every command of this item. (a) `mypal init`, then `mypal check "She go home." --record accepted`;
   a second `mypal init` reports `reembedded: 0`. (b) Recreate `mypal_patterns` at size 3

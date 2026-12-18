@@ -9,13 +9,14 @@
 #   Meridian   http://127.0.0.1:8000/v1   (header: x-api-key)
 #
 # Interim: the published Meridian image (3.0.0) still stores its data in SurrealDB and uses
-# Redis. Both go away when a ChironDB-backed Meridian image is published — see
-# docs/tech-stack.md, section 6.
+# Redis. Both go away when a ChironDB-backed Meridian image is published.
 name: meridian-x-chiron
 
 services:
   chirondb:
-    image: kevinchiputra/chirondb:${CHIRONDB_TAG:-0.7.5}
+    # Built from the public ChironDB source (0.7.5); no published image is needed.
+    build: https://github.com/Gaussian-id/ChironDB.git#9cbdca6f2c641ff661212134489b5e494c918da2
+    image: mypal-chirondb:0.7.5
     restart: unless-stopped
     stop_grace_period: 15s
     ports:
