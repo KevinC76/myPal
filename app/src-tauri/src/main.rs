@@ -47,19 +47,22 @@ fn stop_agent() {
     }
 }
 
+/// Bring the window back from the tray (or from behind other windows).
+#[cfg(windows)]
+fn show(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 /// Windows tray: Open myPal / Quit myPal. On macOS the agent owns the menu bar.
 #[cfg(windows)]
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    use tauri::Manager;
-    fn show(app: &tauri::AppHandle) {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
-    }
     let menu = Menu::with_items(
         app,
         &[
@@ -98,6 +101,10 @@ fn main() {
     ensure_agent();
     let up = agent_up();
     let builder = tauri::Builder::default();
+    // A second launch on Windows shows the running window and exits (macOS does this itself).
+    // Registered first, as the plugin asks.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)));
     // Closing the window keeps myPal in the tray; Quit myPal in the tray menu ends it.
     #[cfg(windows)]
     let builder = builder.on_window_event(|window, event| {
