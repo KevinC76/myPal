@@ -5,14 +5,6 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-    # workflow_dispatch needs this file on main; until it is merged, the branch runs it on push.
-    branches: [feat/installer]
-    paths:
-      - .github/workflows/package.yml
-      - scripts/package-windows.sh
-      - app/src-tauri/tauri.bundle-windows.conf.json
-      - app/src-tauri/windows/**
-      - Makefile
 
 jobs:
   package:
@@ -143,3 +135,23 @@ jobs:
           if (Test-Path $dir) { Get-ChildItem -Recurse $dir | Format-Table FullName }
           if (-not $gone) { throw "binaries still in $dir after uninstall" }
           echo "uninstall over a running agent and chirondb.exe: binaries removed"
+
+  # A tag publishes both installers on one GitHub release. `needs` means both OS builds passed first.
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      # Fixed names: the README download buttons point at releases/latest/download/<name>.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv dist/myPal-macOS/*.dmg myPal.dmg
+          mv dist/myPal-Windows/*.exe myPal-setup.exe
+          gh release create "$GITHUB_REF_NAME" myPal.dmg myPal-setup.exe \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "myPal $GITHUB_REF_NAME" --generate-notes
