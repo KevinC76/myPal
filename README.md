@@ -47,8 +47,12 @@ when nothing answers on its port (7401), so stop the Docker one first:
 
 1. In the Docker-backed myPal: Settings › Export, and save the file.
 2. `docker compose stop chirondb`
-3. Quit myPal and open it again; it starts the bundled ChironDB.
-4. Settings › Import, and pick the exported file.
+3. Quit myPal and open it again; it starts the bundled ChironDB, which is empty.
+4. Settings › **Set up myPal** (labelled **Check connection** once myPal was set up before). It
+   creates the tables and vector collections in the new ChironDB; Import fails without them. Keep
+   the AI model settings you had: the installed app reads the same settings file, and Import
+   embeds your data again with the embeddings model chosen there.
+5. Settings › Import, and pick the exported file.
 
 ## Quickstart (from source)
 
