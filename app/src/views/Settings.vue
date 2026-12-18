@@ -32,6 +32,11 @@ const names = new Intl.DisplayNames(['en'], { type: 'language' })
 const langList = computed(() => [...new Set([...codes.value, ...(cfg.value?.languages ?? [])])]
   .map((c) => [c, names.of(c) ?? c] as [string, string])
   .sort((a, b) => a[1].localeCompare(b[1])))
+const langQuery = ref('')
+const langShown = computed(() => {
+  const q = langQuery.value.trim().toLowerCase()
+  return q ? langList.value.filter(([c, n]) => n.toLowerCase().includes(q) || c === q) : langList.value
+})
 function toggleLanguage(c: string, on: boolean) {
   if (!cfg.value) return
   const next = on ? [...new Set([...cfg.value.languages, c])] : cfg.value.languages.filter((x) => x !== c)
@@ -225,8 +230,10 @@ async function deleteAll() {
         </label>
         <fieldset class="checks">
           <legend>Languages you write in ({{ cfg.languages.length }} chosen)</legend>
+          <label class="field"><span>Find a language</span><input v-model="langQuery" name="lang-search" type="search" autocomplete="off" placeholder="Japanese, de, …" /></label>
           <div class="checks-scroll" role="group" aria-label="Languages">
-            <label v-for="[c, n] in langList" :key="c" class="check">
+            <p v-if="!langShown.length" class="muted small">No language matches “{{ langQuery }}”.</p>
+            <label v-for="[c, n] in langShown" :key="c" class="check">
               <input type="checkbox" :name="`lang-${c}`" :value="c" :checked="cfg.languages.includes(c)" :disabled="cfg.languages.length === 1 && cfg.languages.includes(c)" @change="toggleLanguage(c, ($event.target as HTMLInputElement).checked)" />
               <span>{{ n }}</span>
             </label>
