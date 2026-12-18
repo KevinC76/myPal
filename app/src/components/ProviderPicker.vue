@@ -3,6 +3,9 @@
 // embeddings; every row is its own line (F9-AC4).
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, type Provider } from '../api'
+import { onWindows } from '../platform'
+
+const vault = onWindows ? 'Credential Manager' : 'Keychain'
 
 const props = defineProps<{ kind: 'chat' | 'embed'; providers: Provider[]; provider: string; url: string; model: string; busy?: boolean }>()
 const emit = defineEmits<{ save: [patch: Record<string, string>]; keys: [] }>()
@@ -36,7 +39,7 @@ async function saveKey() {
   msg.value = ''
   try {
     await api(`/providers/${id.value}/key`, { method: 'PUT', body: { key: key.value } })
-    key.value = ''; msg.value = 'Key saved in Keychain.'
+    key.value = ''; msg.value = `Key saved in ${vault}.`
     emit('keys'); loadModels()
   } catch (e) { msg.value = (e as Error).message }
 }
@@ -64,7 +67,7 @@ function save() {
     <p v-else class="muted small">Meridian runs on this stack. Its key is created by Check connection.</p>
     <template v-if="id !== 'meridian'">
       <label class="field"><span>API key{{ preset?.needs_key ? '' : ' (optional)' }}</span>
-        <input v-model="key" :name="f('key')" type="password" autocomplete="off" :placeholder="preset?.key_set ? 'Saved in Keychain' : 'Paste the key'" />
+        <input v-model="key" :name="f('key')" type="password" autocomplete="off" :placeholder="preset?.key_set ? `Saved in ${vault}` : 'Paste the key'" />
       </label>
       <div class="actions">
         <button type="button" class="btn btn--quiet" :disabled="!key.trim()" @click="saveKey">Save key</button>

@@ -2,6 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, CATEGORIES, label, type Config, type Provider, type Status } from '../api'
 import ProviderPicker from '../components/ProviderPicker.vue'
+import { onWindows } from '../platform'
+
+const vault = onWindows ? 'Credential Manager' : 'Keychain'
 
 const props = defineProps<{ status: Status | null }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -168,7 +171,7 @@ async function deleteAll() {
 
       <section class="setting" aria-labelledby="s-ai">
         <h2 id="s-ai" class="label">AI model</h2>
-        <p class="muted small">Meridian, or any OpenAI-compatible provider: OpenAI, Gemini, Claude, DeepSeek, OpenRouter, Ollama, vLLM. Others (Token Router, a gateway of your own) go under Custom. Keys stay in the Keychain.</p>
+        <p class="muted small">Meridian, or any OpenAI-compatible provider: OpenAI, Gemini, Claude, DeepSeek, OpenRouter, Ollama, vLLM. Others (Token Router, a gateway of your own) go under Custom. Keys stay in the {{ vault }}.</p>
         <fieldset class="group">
           <legend>Chat</legend>
           <ProviderPicker v-if="providers.length" kind="chat" :providers="providers" :provider="cfg.chat_provider" :url="cfg.chat_url" :model="cfg.chat_model" :busy="saving === 'chat'" @save="saveModel('chat', $event)" @keys="loadProviders" />
@@ -183,7 +186,11 @@ async function deleteAll() {
 
       <section class="setting" aria-labelledby="s-ax">
         <h2 id="s-ax" class="label">Reading what you type</h2>
-        <template v-if="agent?.headless">
+        <template v-if="onWindows">
+          <p class="small">On Windows, myPal checks your writing in its own window for now: Improve and Translate.</p>
+          <p class="muted small">Checking inside other apps comes in a later version.</p>
+        </template>
+        <template v-else-if="agent?.headless">
           <span class="tag tag--out">off</span>
           <p class="small">The agent is running without its menu-bar part (headless), so it does not read other apps. Start it normally to check as you write.</p>
         </template>
@@ -201,7 +208,7 @@ async function deleteAll() {
           </ol>
           <p class="muted small">myPal reads only the sentence you just wrote, sends only that sentence to check it, and stores only sentences that had a mistake.</p>
         </div>
-        <label class="check">
+        <label v-if="!onWindows" class="check">
           <input type="checkbox" name="paused" :checked="cfg.paused" @change="save({ paused: String(($event.target as HTMLInputElement).checked) }, 'Checking ' + (cfg.paused ? 'resumed' : 'paused'))" />
           <span>Pause checking (also ⌃⌥⌘P anywhere)</span>
         </label>

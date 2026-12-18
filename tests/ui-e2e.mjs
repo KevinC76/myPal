@@ -250,6 +250,22 @@ try {
     expect(keys.every((p) => !('key' in p) && typeof p.key_set === 'boolean'), 'a key leaks through /providers')
     expect((await api('/config')).chat_provider === cfg0.chat_provider, 'picking a provider saved it without the button')
   })
+  await step('settings: Windows copy', async () => {
+    // Same agent, a Windows browser: the copy must not mention macOS-only things.
+    const winCtx = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', viewport: { width: 1280, height: 800 } })
+    try {
+      const w = await winCtx.newPage()
+      await w.goto(`${BASE}/#/settings`)
+      await w.locator('#s-ax').waitFor()
+      await w.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
+      const text = await w.locator('main.screen').innerText()
+      expect(text.includes('On Windows, myPal checks your writing in its own window for now: Improve and Translate.'), 'Windows sentence missing')
+      expect(text.includes('Checking inside other apps comes in a later version.'), 'later-version sentence missing')
+      expect(!text.includes('Accessibility') && !text.includes('⌃⌥⌘P'), 'macOS-only wording on Windows')
+      expect(text.includes('Credential Manager') && !text.includes('Keychain'), 'AI model help does not say Credential Manager')
+      expect(await w.locator('input[name="paused"]').count() === 0, 'pause checkbox shown on Windows')
+    } finally { await winCtx.close() }
+  })
   await step('shell: Settings is the last sidebar item, at the bottom', async () => {
     await page.goto(`${BASE}/#/mistakes`)
     const link = page.locator('.side a[href="#/settings"]')
