@@ -1,0 +1,8 @@
+# The only allowed finding: the dev-only BYOK master key in .env.example, the base64 of
+# "dev-only-not-for-production-use!".
+[extend]
+useDefault = true
+
+[allowlist]
+description = "dev-only placeholder in .env.example"
+regexes = ['''ZGV2LW9ubHktbm90LWZvci1wcm9kdWN0aW9uLXVzZSE=''']

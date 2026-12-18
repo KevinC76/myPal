@@ -11,7 +11,7 @@
   /* myPal palette, second iteration (2026-12-17, F9): four anchors, canvas #FBEBDA, pink #F8BED7,
      mauve #C092AD, brown #92745B; every other colour is a shade of one of them. The brown family
      carries text and the primary action, pink marks pal and highlight tags, mauve the better-word
-     state and the focus ring. Values pinned by docs/plans/2026-12-17-demo-pal.md (the agent's overlay
+     state and the focus ring. The values are pinned (the agent's overlay
      test reads them); surfaces and rules are shades of the canvas. */
   --color-paper: #FBEBDA; --color-paper-2: #F4E0CB; --color-paper-3: #EBD3BA;
   --color-ink: #3B2E24; --color-ink-2: #523F31; --color-muted: #6E5442;

@@ -8,7 +8,7 @@
 # Safety: it refuses to run without MYPAL_DEMO=1 and without MYPAL_HOME. MYPAL_HOME separates the
 # config, token and queue only; the mistakes live in ChironDB. So it also refuses when that home
 # points at the bundled ChironDB (127.0.0.1:7401), where your real data is, unless
-# MYPAL_DEMO_SHARED_DB=1. See docs/demo.md for a separate demo ChironDB on port 7402.
+# MYPAL_DEMO_SHARED_DB=1. Use a separate demo ChironDB, for example on port 7402.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -26,7 +26,7 @@ db=$("$MYPAL" config show | field 'd["chirondb_url"]')
 case "$db" in
   *127.0.0.1:7401* | *localhost:7401*)
     [ "${MYPAL_DEMO_SHARED_DB:-}" = "1" ] ||
-      die "refusing to run: $MYPAL_HOME uses ChironDB $db, which holds your real data. Use a demo ChironDB (docs/demo.md) or set MYPAL_DEMO_SHARED_DB=1" ;;
+      die "refusing to run: $MYPAL_HOME uses ChironDB $db, which holds your real data. Use a separate demo ChironDB or set MYPAL_DEMO_SHARED_DB=1" ;;
 esac
 
 status=$("$MYPAL" status)
