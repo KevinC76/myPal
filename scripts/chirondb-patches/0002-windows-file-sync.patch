@@ -1,0 +1,86 @@
+diff --git a/chirondb-core/src/db/protected_backup.rs b/chirondb-core/src/db/protected_backup.rs
+index 99cb4ca..56339c8 100644
+--- a/chirondb-core/src/db/protected_backup.rs
++++ b/chirondb-core/src/db/protected_backup.rs
+@@ -714,7 +714,7 @@ fn rebuild_journal_for_replay(
+     let format_source = authority_data.join(TRANSACTION_FORMAT_MARKER);
+     let format_target = staging.join(TRANSACTION_FORMAT_MARKER);
+     fs::copy(format_source, &format_target)?;
+-    File::open(&format_target)?.sync_all()?;
++    crate::fs_util::sync_file(&format_target)?;
+     if crate::transaction_journal::TransactionJournal::has_authority_format(authority_data)? {
+         // This is verified private restore staging, not ordinary recovery.
+         // Full source WAL is retained. Rebuild authority only after the staged
+@@ -875,7 +875,7 @@ fn copy_tree(source: &Path, destination: &Path, root: bool) -> Result<()> {
+         sync_directory(destination)?;
+     } else if metadata.is_file() {
+         fs::copy(source, destination)?;
+-        File::open(destination)?.sync_all()?;
++        crate::fs_util::sync_file(destination)?;
+     } else {
+         return Err(GaussError::InvalidRequest(format!(
+             "protected backup refuses special file {}",
+diff --git a/chirondb-core/src/db/temporal/compaction.rs b/chirondb-core/src/db/temporal/compaction.rs
+index 36fbe90..cb4113d 100644
+--- a/chirondb-core/src/db/temporal/compaction.rs
++++ b/chirondb-core/src/db/temporal/compaction.rs
+@@ -70,7 +70,7 @@ impl TemporalState {
+         // Also finish a prior publication that returned an error after rename.
+         // Never unlink the old generation based on an unsynced directory entry.
+         let parent = self.dir.parent().expect("collection directory");
+-        fs::File::open(crate::checkpoint::checkpoint_path(parent))?.sync_all()?;
++        crate::fs_util::sync_file(&crate::checkpoint::checkpoint_path(parent))?;
+         crate::fs_util::sync_directory(parent)?;
+         let keep: BTreeSet<_> = durable
+             .iter()
+diff --git a/chirondb-core/src/fs_util.rs b/chirondb-core/src/fs_util.rs
+index f85327e..f0bc8e5 100644
+--- a/chirondb-core/src/fs_util.rs
++++ b/chirondb-core/src/fs_util.rs
+@@ -498,13 +498,23 @@ pub(crate) fn durable_remove_dir_all(path: &Path) -> Result<()> {
+     Ok(())
+ }
+ 
++/// fsync an existing file. On Windows FlushFileBuffers needs write access, so a read-only
++/// `File::open` handle fails with "Access is denied. (os error 5)".
++pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
++    std::fs::OpenOptions::new()
++        .read(true)
++        .write(cfg!(windows))
++        .open(path)?
++        .sync_all()
++}
++
+ /// Flush every regular file in a directory tree, then each directory from
+ /// leaves to root so a staged generation is safe to publish atomically.
+ pub(crate) fn sync_tree(path: &Path) -> Result<()> {
+     if path.is_file() {
+         #[cfg(test)]
+         sync_log::note(path);
+-        File::open(path)?.sync_all()?;
++        sync_file(path)?;
+         return Ok(());
+     }
+     for entry in fs::read_dir(path)? {
+@@ -515,7 +525,7 @@ pub(crate) fn sync_tree(path: &Path) -> Result<()> {
+         } else if file_type.is_file() {
+             #[cfg(test)]
+             sync_log::note(&entry.path());
+-            File::open(entry.path())?.sync_all()?;
++            sync_file(&entry.path())?;
+         }
+     }
+     sync_directory(path)
+diff --git a/chirondb-core/src/graph_generation.rs b/chirondb-core/src/graph_generation.rs
+index 2b38211..743a8a1 100644
+--- a/chirondb-core/src/graph_generation.rs
++++ b/chirondb-core/src/graph_generation.rs
+@@ -605,7 +605,7 @@ impl GraphGeneration {
+         let opened = Self::load_candidate(collection, candidate)?;
+         let mut directories = BTreeSet::new();
+         for path in &opened.files {
+-            fs::File::open(path)?.sync_all()?;
++            crate::fs_util::sync_file(path)?;
+             let mut parent = path.parent();
+             while let Some(dir) = parent {
+                 directories.insert(dir.to_path_buf());
