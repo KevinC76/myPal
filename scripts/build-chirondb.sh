@@ -18,7 +18,9 @@ if [ -f "$OUT/bin/chirondb$EXE" ] && [ "$(cat "$OUT/stamp" 2>/dev/null)" = "$STA
   exit 0
 fi
 
-if [ ! -d "$SRC/.git" ]; then
+# A restored CI cache can leave a gutted .git: git would then walk up and fetch from myPal's remote.
+if [ "$(git -C "$SRC" rev-parse --git-dir 2>/dev/null)" != .git ]; then
+  rm -rf "$SRC/.git"
   git init -q "$SRC"
   git -C "$SRC" config core.autocrlf false # LF sources, so the LF patches apply on Windows too
   git -C "$SRC" remote add origin https://github.com/Gaussian-id/ChironDB
