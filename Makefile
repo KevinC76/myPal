@@ -34,7 +34,9 @@ dmg: app
 	rm -rf $(REL)/Contents/Resources/dist && cp -R app/dist $(REL)/Contents/Resources/dist
 	cp -R LICENSE third_party $(REL)/Contents/Resources/
 	codesign --force --deep --sign - $(REL)
-	hdiutil create -volname myPal -srcfolder $(REL) -ov -format UDZO target/release/myPal.dmg
+	# The window then shows myPal next to an Applications shortcut to drag it onto.
+	rm -rf target/dmg && mkdir -p target/dmg && ditto $(REL) target/dmg/myPal.app && ln -s /Applications target/dmg/Applications
+	hdiutil create -volname myPal -srcfolder target/dmg -ov -format UDZO target/release/myPal.dmg
 
 agent: build app
 	target/debug/mypal-agent
