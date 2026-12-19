@@ -158,11 +158,22 @@ fn main() -> anyhow::Result<()> {
 
 /// Stack health for the menu bar (F8-AC2), and delivery of the offline queue (F2-AC3).
 async fn health_loop(s: Arc<Shared>) {
+    let mut ready = None; // the ChironDB URL whose schema exists
     loop {
         s.refresh_config().await;
+        {
+            // Before `status`, which can wait on the AI provider.
+            let pal = s.pal.read().await;
+            if ready.as_ref() != Some(&pal.cfg.chirondb_url) && pal.apply_schema().await.is_ok() {
+                ready = Some(pal.cfg.chirondb_url.clone());
+            }
+        }
         let st = s.pal.read().await.status().await;
         let chiron = st["chirondb"]["ok"] == true;
         let meridian = st["llm"]["ok"] == true;
+        if !chiron {
+            ready = None; // it may come back empty
+        }
         let line = match (chiron, meridian) {
             (true, true) if st["demo_mode"] == true => "Demo mode — no LLM provider configured".to_string(),
             (true, true) => format!("Stack OK · {} mistakes remembered", st["counts"]["mistakes"]),

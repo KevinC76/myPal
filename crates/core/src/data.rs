@@ -94,11 +94,15 @@ impl Pal {
         Ok(json!({"bootstrapped_meridian": bootstrapped, "embed_dim": dim, "demo_mode": self.cfg.demo_mode, "reembedded": reembedded}))
     }
 
-    async fn apply_schema(&self) -> Result<()> {
+    /// Tables, plus the collections once the embedding size is known. Needs ChironDB only, so the
+    /// views load before an AI provider is set up. Idempotent.
+    pub async fn apply_schema(&self) -> Result<()> {
         let stmts: Vec<String> = TABLES.iter().map(|(t, cols)| format!("CREATE TABLE IF NOT EXISTS {t} ({cols})")).collect();
         self.db.batch(&stmts.iter().map(|s| (s.as_str(), vec![])).collect::<Vec<_>>()).await?;
-        for (col, text) in [(PATTERNS, false), (SENTENCES, true)] {
-            self.db.create_collection(col, self.cfg.embed_dim, text).await?;
+        if self.cfg.embed_dim != 0 {
+            for (col, text) in [(PATTERNS, false), (SENTENCES, true)] {
+                self.db.create_collection(col, self.cfg.embed_dim, text).await?;
+            }
         }
         Ok(())
     }

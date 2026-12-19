@@ -77,7 +77,13 @@ gone() { for _ in $(seq 1 40); do curl -s -o /dev/null "$1" || return 0; sleep 0
 start_agent 7433 || fail a "agent on 7433 did not answer /api/status"
 S=$(status 7433)
 [ "$(ok_of "$S" chirondb)" = true ] && [ "$(ok_of "$S" llm)" = false ] || fail a "want chirondb.ok=true llm.ok=false, got ${S:0:300}"
-echo "ok a: agent started ChironDB (chirondb.ok=true, llm.ok=false)"; pass=$((pass + 1))
+# A brand-new store with no AI provider yet: every list view must load, not "table does not exist".
+for p in mistakes patterns goals; do
+  R=
+  for _ in $(seq 1 20); do R=$(curl -s -H "x-mypal-token: $TOKEN" "http://127.0.0.1:7433/api/$p"); [ "$R" = "[]" ] && break; sleep 0.5; done
+  [ "$R" = "[]" ] || fail a "GET /api/$p on a new store: ${R:0:200}"
+done
+echo "ok a: agent started ChironDB (chirondb.ok=true, llm.ok=false); new store lists load"; pass=$((pass + 1))
 
 # (b) write and read a row through ChironDB's SQL API.
 sql "CREATE TABLE pkg_smoke (id INTEGER PRIMARY KEY, word TEXT)" >/dev/null || fail b "create table"
@@ -108,7 +114,11 @@ echo "ok d: killed ChironDB restarted"; pass=$((pass + 1))
 shutdown 7433 >/dev/null || fail e "shutdown 7433"
 gone "$C/health" || fail e "7431 still answers after shutdown"
 gone http://127.0.0.1:7433/ || fail e "agent on 7433 still answers"
+printf '%s' '{"chirondb_url":"http://127.0.0.1:7431","meridian_url":"http://127.0.0.1:1","embed_dim":4}' > "$TMP/my pal/config.json"
 start_agent 7433 || fail e "agent did not start again"
+# Embedding size known (set up earlier) but an empty vector store: the collections come back too.
+for _ in $(seq 1 20); do COLS=$(curl -s "$C/v1/collections"); case $COLS in *patterns*) break ;; esac; sleep 0.5; done
+case $COLS in *patterns*) ;; *) fail e "collections not created: ${COLS:0:200}" ;; esac
 case $(sql "SELECT word FROM pkg_smoke WHERE id = 1") in *kept*) ;; *) fail e "row from (b) lost after restart" ;; esac
 shutdown 7433 >/dev/null
 gone "$C/health" || fail e "7431 still answers after final shutdown"
