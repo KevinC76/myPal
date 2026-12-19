@@ -1,11 +1,11 @@
 //! myPal core: every feature (check, mistake memory, common mistakes, improve, translate, goals,
-//! settings/data) over GaussMeridian (LLM) and ChironDB (storage). Used by the `mypal` CLI and by
+//! settings/data) over GaussMeridian or any OpenAI-compatible provider (LLM) and ChironDB (storage). Used by the `mypal` CLI and by
 //! the background agent's local API.
 
 pub mod chiron;
 pub mod config;
 pub mod llm;
-pub mod meridian;
+pub mod provider;
 pub mod secrets;
 pub mod text;
 
@@ -16,10 +16,11 @@ mod memory;
 mod patterns;
 pub mod writing;
 
-pub use check::{fix_all, fix_one, ignore_key, Span};
+pub use check::{fix_all, fix_one, ignore_key, languages, Span};
 
 #[cfg(test)]
 mod props;
+pub use data::CHIRON_FIX;
 pub use goals::{Drill, Goal};
 pub use memory::{Mistake, OUTCOMES};
 pub use patterns::{Example, PatternStat};
@@ -48,7 +49,7 @@ macro_rules! user_bail {
 pub struct Pal {
     pub cfg: config::Config,
     pub db: chiron::Chiron,
-    pub llm: meridian::Meridian,
+    pub llm: provider::Llm,
 }
 
 pub fn now() -> i64 {
@@ -63,22 +64,19 @@ pub fn new_id() -> String {
 }
 
 impl Pal {
-    /// Load config and the Meridian key (Keychain, or `MYPAL_MERIDIAN_KEY`).
+    /// Load config and the provider keys (Keychain, or `MYPAL_MERIDIAN_KEY` / `MYPAL_LLM_KEY`).
     pub fn load() -> Result<Self> {
-        let cfg = config::Config::load()?;
-        let key = secrets::get(&secrets::meridian_account(&cfg.meridian_url));
-        Ok(Self::with(cfg, key))
+        Ok(Self::with(config::Config::load()?))
     }
 
-    /// Rebuild clients after a settings change (endpoints, models).
+    /// Rebuild clients after a settings change (endpoints, providers, models, keys).
     pub fn reload(&mut self) {
-        let key = secrets::get(&secrets::meridian_account(&self.cfg.meridian_url));
-        *self = Self::with(self.cfg.clone(), key);
+        *self = Self::with(self.cfg.clone());
     }
 
-    pub fn with(cfg: config::Config, key: Option<String>) -> Self {
+    pub fn with(cfg: config::Config) -> Self {
         let db = chiron::Chiron::new(&cfg.chirondb_url);
-        let llm = meridian::Meridian::new(&cfg.meridian_url, key, &cfg.chat_model, &cfg.embed_model);
+        let llm = provider::Llm::new(&cfg);
         Self { cfg, db, llm }
     }
 }

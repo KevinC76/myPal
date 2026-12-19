@@ -9,6 +9,7 @@ use core_graphics::event::{CGEvent, CGEventFlags};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use mypal_core::text;
+use objc2_app_kit::NSRunningApplication;
 use std::ffi::c_void;
 
 type AXUIElementRef = *const c_void;
@@ -118,6 +119,31 @@ fn skip_breaks(value: &str, before: &str) -> isize {
         at += 1;
     }
     at
+}
+
+/// Terminals ignore `AXSelectedText`: the line belongs to the shell. Only Terminal.app is verified.
+const TERMINALS: [&str; 1] = ["com.apple.Terminal"];
+const LEFT: u16 = 123;
+const RIGHT: u16 = 124;
+const BACKSPACE: u16 = 51;
+
+/// Keys that replace `range` with `text` in a terminal, as the user would: Left to the end of the
+/// range, Backspace over it, type the correction, Right back to the caret. Only when the caret sits
+/// after the range on the same line (the shell's input line); otherwise `None`.
+// shortcut: counts UTF-16 units, so a character outside the BMP between the range and the caret
+// moves one key too far; count chars if emoji ever matter in terminal input.
+fn terminal_keys(value: &str, caret: isize, range: CFRange, text: &str) -> Option<Vec<(u16, String)>> {
+    let end = range.location + range.length;
+    let u: Vec<u16> = value.encode_utf16().collect();
+    if range.location < 0 || caret < end || u.get(range.location as usize..caret as usize)?.contains(&(b'\n' as u16)) {
+        return None;
+    }
+    let after = (caret - end) as usize;
+    let mut keys = vec![(LEFT, String::new()); after];
+    keys.extend(std::iter::repeat_n((BACKSPACE, String::new()), range.length as usize));
+    keys.extend(text.chars().collect::<Vec<_>>().chunks(10).map(|c| (0, c.iter().collect())));
+    keys.extend(std::iter::repeat_n((RIGHT, String::new()), after));
+    Some(keys)
 }
 
 /// Chromium applies changes a moment after it answers: look again for up to half a second.
@@ -347,6 +373,9 @@ impl Element {
         if self.is_chromium() {
             return self.type_over(range, text);
         }
+        if self.is_terminal() {
+            return self.type_in_terminal(range, text);
+        }
         let caret = self.selected_range();
         let ok = self.set_selected_range(range)
             && unsafe { AXUIElementSetAttributeValue(self.0, cfstr("AXSelectedText").as_concrete_TypeRef(), cfstr(text).as_CFTypeRef()) == 0 };
@@ -354,6 +383,34 @@ impl Element {
             self.set_selected_range(caret_after(c, range, text::utf16_len(text) as isize));
         }
         ok
+    }
+
+    fn is_terminal(&self) -> bool {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid())
+            .and_then(|a| a.bundleIdentifier())
+            .is_some_and(|b| TERMINALS.contains(&b.to_string().as_str()))
+    }
+
+    fn type_in_terminal(&self, range: CFRange, text: &str) -> bool {
+        let value = self.text();
+        let Some(keys) = self.selected_range().and_then(|c| terminal_keys(&value, c.location, range, text)) else { return false };
+        self.post_keys(&keys) && wait(|| self.text() != value)
+    }
+
+    /// Post key events to this element's app; code 0 with a string types that string.
+    fn post_keys(&self, keys: &[(u16, String)]) -> bool {
+        let Ok(source) = CGEventSource::new(CGEventSourceStateID::Private) else { return false };
+        for (code, s) in keys {
+            for down in [true, false] {
+                let Ok(e) = CGEvent::new_keyboard_event(source.clone(), *code, down) else { return false };
+                e.set_flags(CGEventFlags::empty());
+                if !s.is_empty() {
+                    e.set_string(s);
+                }
+                e.post_to_pid(self.pid());
+            }
+        }
+        true
     }
 
     /// Browsers and Electron apps: every element carries Chromium's own node id.
@@ -382,22 +439,14 @@ impl Element {
             restore(caret);
             return false;
         };
-        let Ok(source) = CGEventSource::new(CGEventSourceStateID::Private) else { return false };
         // A key event carries only a short string; an empty correction is a Backspace.
         let chars: Vec<char> = text.chars().collect();
         let mut keys: Vec<(u16, String)> = chars.chunks(10).map(|c| (0, c.iter().collect())).collect();
         if keys.is_empty() {
-            keys.push((51, String::new()));
+            keys.push((BACKSPACE, String::new()));
         }
-        for (code, s) in keys {
-            for down in [true, false] {
-                let Ok(e) = CGEvent::new_keyboard_event(source.clone(), code, down) else { return false };
-                e.set_flags(CGEventFlags::empty());
-                if !s.is_empty() {
-                    e.set_string(&s);
-                }
-                e.post_to_pid(self.pid());
-            }
+        if !self.post_keys(&keys) {
+            return false;
         }
         let new_len = text::utf16_len(text);
         wait(|| self.text() != value && slice(&self.text(), from, new_len).as_deref() == Some(text));
@@ -470,7 +519,24 @@ impl Element {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_after, next_part, skip_breaks, CFRange};
+    use super::{caret_after, next_part, skip_breaks, terminal_keys, CFRange, BACKSPACE, LEFT, RIGHT};
+
+    #[test]
+    fn terminal_keys_retype_on_the_caret_line() {
+        let value = "$ ls\n$ git commit -m \"She have fix it\"\n\n";
+        let at = |w: &str| value.find(w).unwrap() as isize;
+        let caret = at("\"\n\n") + 1; // after the closing quote, where the user stopped typing
+        let keys = terminal_keys(value, caret, CFRange { location: at("have"), length: 4 }, "has").unwrap();
+        let after = (caret - at("have") - 4) as usize; // " fix it\""
+        assert_eq!(after, 8);
+        assert!(keys[..after].iter().all(|k| k.0 == LEFT));
+        assert!(keys[after..after + 4].iter().all(|k| k.0 == BACKSPACE));
+        assert_eq!(keys[after + 4], (0, "has".to_string()));
+        assert!(keys[after + 5..].iter().all(|k| k.0 == RIGHT) && keys.len() == after * 2 + 5);
+        // Not on the input line, or past the caret: refuse rather than type in the wrong place.
+        assert!(terminal_keys(value, caret, CFRange { location: at("ls"), length: 2 }, "la").is_none());
+        assert!(terminal_keys(value, at("have"), CFRange { location: at("fix"), length: 3 }, "fixed").is_none());
+    }
 
     #[test]
     fn caret_offsets() {

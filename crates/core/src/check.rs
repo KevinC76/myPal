@@ -57,11 +57,25 @@ pub fn narrow<'a>(original: &'a str, correction: &str) -> (usize, &'a str, Strin
 }
 
 
-const ISO: [(&str, &str); 18] = [
-    ("eng", "en"), ("ind", "id"), ("zsm", "ms"), ("spa", "es"), ("fra", "fr"), ("deu", "de"), ("por", "pt"),
-    ("ita", "it"), ("nld", "nl"), ("jpn", "ja"), ("kor", "ko"), ("cmn", "zh"), ("rus", "ru"), ("arb", "ar"),
-    ("hin", "hi"), ("tha", "th"), ("vie", "vi"), ("tur", "tr"),
+/// Every language whatlang detects, as (whatlang code, ISO 639-1 code): the languages a user can
+/// pick in Settings (F7-AC12).
+const ISO: [(&str, &str); 70] = [
+    ("epo", "eo"), ("eng", "en"), ("rus", "ru"), ("cmn", "zh"), ("spa", "es"), ("por", "pt"), ("ita", "it"),
+    ("ben", "bn"), ("fra", "fr"), ("deu", "de"), ("ukr", "uk"), ("kat", "ka"), ("ara", "ar"), ("hin", "hi"),
+    ("jpn", "ja"), ("heb", "he"), ("yid", "yi"), ("pol", "pl"), ("amh", "am"), ("jav", "jv"), ("kor", "ko"),
+    ("nob", "nb"), ("dan", "da"), ("swe", "sv"), ("fin", "fi"), ("tur", "tr"), ("nld", "nl"), ("hun", "hu"),
+    ("ces", "cs"), ("ell", "el"), ("bul", "bg"), ("bel", "be"), ("mar", "mr"), ("kan", "kn"), ("ron", "ro"),
+    ("slv", "sl"), ("hrv", "hr"), ("srp", "sr"), ("mkd", "mk"), ("lit", "lt"), ("lav", "lv"), ("est", "et"),
+    ("tam", "ta"), ("vie", "vi"), ("urd", "ur"), ("tha", "th"), ("guj", "gu"), ("uzb", "uz"), ("pan", "pa"),
+    ("aze", "az"), ("ind", "id"), ("tel", "te"), ("pes", "fa"), ("mal", "ml"), ("ori", "or"), ("mya", "my"),
+    ("nep", "ne"), ("sin", "si"), ("khm", "km"), ("tuk", "tk"), ("aka", "ak"), ("zul", "zu"), ("sna", "sn"),
+    ("afr", "af"), ("lat", "la"), ("slk", "sk"), ("cat", "ca"), ("tgl", "tl"), ("hye", "hy"), ("cym", "cy"),
 ];
+
+/// ISO 639-1 codes of every language myPal can detect.
+pub fn languages() -> Vec<&'static str> {
+    ISO.iter().map(|(_, two)| *two).collect()
+}
 
 fn allowlist(langs: &[String]) -> Vec<whatlang::Lang> {
     langs
@@ -94,13 +108,7 @@ pub fn detect_reliable(s: &str, langs: &[String]) -> Option<String> {
 /// ISO 639-1 code from whatlang's detection.
 pub fn detect_lang(s: &str) -> String {
     let code = whatlang::detect_lang(s).map(|l| l.code()).unwrap_or("eng");
-    match code {
-        "eng" => "en", "ind" => "id", "msa" | "zsm" => "ms", "spa" => "es", "fra" => "fr", "deu" => "de",
-        "por" => "pt", "ita" => "it", "nld" => "nl", "jpn" => "ja", "kor" => "ko", "cmn" => "zh",
-        "rus" => "ru", "ara" => "ar", "hin" => "hi", "tha" => "th", "vie" => "vi", "tur" => "tr",
-        other => other,
-    }
-    .to_string()
+    ISO.iter().find(|(three, _)| *three == code).map_or(code, |(_, two)| two).to_string()
 }
 
 impl Pal {
@@ -293,6 +301,22 @@ mod tests {
         assert_eq!(detect_among("Aku tidak bisa datang karna aku sakit.", &langs).as_deref(), Some("id"));
         assert_eq!(detect_among("They was very happy.", &langs).as_deref(), Some("en"));
         assert_eq!(detect_among("Where do you live?", &langs).as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn every_whatlang_language_is_listed_once() {
+        assert_eq!(ISO.len(), whatlang::Lang::all().len());
+        for l in whatlang::Lang::all() {
+            assert_eq!(ISO.iter().filter(|(three, _)| *three == l.code()).count(), 1, "{}", l.code());
+        }
+        let mut two: Vec<_> = languages();
+        two.sort();
+        two.dedup();
+        assert_eq!(two.len(), ISO.len());
+        let langs: Vec<String> = ["zh", "ja", "de"].map(String::from).into();
+        assert_eq!(detect_among("Ich habe gestern einen Apfel gegessen.", &langs).as_deref(), Some("de"));
+        assert_eq!(detect_among("我昨天去了学校。", &langs).as_deref(), Some("zh"));
+        assert_eq!(detect_lang("Я вчера ходил в школу и встретил друга."), "ru");
     }
 
     #[test]

@@ -13,4 +13,10 @@ path = "src/main.rs"
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2.13.1", features = [] }
+tauri = { version = "2.13.1", features = ["tray-icon"] }
+
+# Windows shell: the tray's Quit reads the API token from the data dir; a second launch focuses
+# the running window (macOS keeps one instance of an app bundle by itself).
+[target.'cfg(windows)'.dependencies]
+mypal-core = { version = "0.1.0", path = "../../crates/core" }
+tauri-plugin-single-instance = "2.5.5"

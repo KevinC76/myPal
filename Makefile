@@ -1,5 +1,5 @@
 # myPal: `docker compose up -d` starts ChironDB + Meridian; `make run` builds and starts the rest.
-.PHONY: run build app bundle agent test e2e diff ui-e2e browser-e2e claude-test
+.PHONY: run build app bundle dmg agent test e2e diff ui-e2e browser-e2e claude-test
 
 build:
 	cargo build -p mypal-core -p mypal-agent -p mypal-app
@@ -22,6 +22,18 @@ bundle: build app
 	cp target/debug/mypal-agent $(APP)/Contents/MacOS/
 	rm -rf $(APP)/Contents/Resources/dist && cp -R app/dist $(APP)/Contents/Resources/dist
 	codesign --force --deep --sign - $(APP)
+
+# Release myPal.app with the agent, the bundled ChironDB (scripts/build-chirondb.sh) and the UI
+# inside, ad-hoc signed, in target/release/myPal.dmg. Copied in after `tauri build`, as above.
+REL := target/release/bundle/macos/myPal.app
+dmg: app
+	cargo build --release -p mypal-agent -p mypal-app
+	scripts/build-chirondb.sh
+	cd app && npx tauri build --bundles app
+	cp target/release/mypal-agent target/chirondb/bin/chirondb $(REL)/Contents/MacOS/
+	rm -rf $(REL)/Contents/Resources/dist && cp -R app/dist $(REL)/Contents/Resources/dist
+	codesign --force --deep --sign - $(REL)
+	hdiutil create -volname myPal -srcfolder $(REL) -ov -format UDZO target/release/myPal.dmg
 
 agent: build app
 	target/debug/mypal-agent

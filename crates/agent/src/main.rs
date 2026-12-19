@@ -4,12 +4,18 @@
 //!
 //! `MYPAL_HEADLESS=1` runs only the API (CI, servers, tests without Accessibility access).
 mod api;
+mod sidecar;
+#[cfg(target_os = "macos")]
 mod ax;
+#[cfg(target_os = "macos")]
 mod ui;
 
 use mypal_core::{config::home, Pal, Span};
 use std::path::PathBuf;
-use std::sync::{atomic::AtomicUsize, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 
 pub struct Shared {
     pub pal: tokio::sync::RwLock<Pal>,
@@ -19,6 +25,8 @@ pub struct Shared {
     pub inflight: AtomicUsize,
     /// mtime of config.json when last loaded: another process (`mypal config set`) may change it.
     pub cfg_seen: Mutex<Option<std::time::SystemTime>>,
+    /// The bundled ChironDB when this agent started it (never one it found already running).
+    pub chirondb: Mutex<Option<std::process::Child>>,
 }
 
 impl Shared {
@@ -34,6 +42,16 @@ impl Shared {
             pal.reload();
         }
         *self.cfg_seen.lock().unwrap() = now;
+    }
+
+    /// Stop the ChironDB this agent started (none if it reused one) and keep the health loop from
+    /// starting another. Blocks up to 10 s: call it from a blocking context.
+    pub fn stop_chirondb(&self) {
+        sidecar::STOPPING.store(true, Ordering::SeqCst);
+        let child = self.chirondb.lock().unwrap().take();
+        if let Some(mut c) = child {
+            sidecar::stop(&mut c);
+        }
     }
 }
 
@@ -60,7 +78,6 @@ pub struct CheckResult {
 
 /// Per-install API token, created once, readable only by the user.
 fn token() -> anyhow::Result<String> {
-    use std::os::unix::fs::PermissionsExt;
     let p = home().join("api-token");
     if let Ok(t) = std::fs::read_to_string(&p) {
         if t.trim().len() >= 32 {
@@ -70,20 +87,22 @@ fn token() -> anyhow::Result<String> {
     std::fs::create_dir_all(home())?;
     let t = random_hex()?;
     std::fs::write(&p, &t)?;
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+    // On Windows the per-user %APPDATA% ACL already keeps other users out.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+    }
     Ok(t)
 }
 
-/// 32 random bytes from the OS, hex.
+/// Two v4 UUIDs from the OS random source, as 64 hex chars (244 random bits). Works on every OS.
 fn random_hex() -> anyhow::Result<String> {
-    use std::io::Read;
-    let mut b = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
-    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+    Ok(format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()))
 }
 
 /// `$MYPAL_UI_DIR`, else `app/dist` found next to or above the executable (repo checkout),
-/// else the app bundle's Resources.
+/// else the app bundle's Resources, else `dist` next to the executable (Windows install layout).
 fn ui_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MYPAL_UI_DIR") {
         return d.into();
@@ -98,18 +117,25 @@ fn ui_dir() -> PathBuf {
         if res.join("index.html").exists() {
             return res;
         }
+        let beside = dir.join("dist");
+        if beside.join("index.html").exists() {
+            return beside;
+        }
     }
     PathBuf::from("app/dist")
 }
 
 fn main() -> anyhow::Result<()> {
+    let pal = Pal::load()?;
+    let chirondb = sidecar::ensure_chirondb(&pal.cfg.chirondb_url);
     let shared = Arc::new(Shared {
-        pal: tokio::sync::RwLock::new(Pal::load()?),
+        pal: tokio::sync::RwLock::new(pal),
         token: token()?,
         ui_dir: ui_dir(),
         ui: Mutex::new(UiState { status_line: "Starting…".into(), ..Default::default() }),
         inflight: AtomicUsize::new(0),
         cfg_seen: Mutex::new(std::fs::metadata(mypal_core::config::Config::path()).and_then(|m| m.modified()).ok()),
+        chirondb: Mutex::new(chirondb),
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let port: u16 = std::env::var("MYPAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7410);
@@ -118,11 +144,14 @@ fn main() -> anyhow::Result<()> {
     let app = api::router(shared.clone());
     rt.spawn(async move { axum::serve(listener, app).await });
     rt.spawn(health_loop(shared.clone()));
-    if std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
-        shared.ui.lock().unwrap().agent = serde_json::json!({"headless": true});
+    // Only macOS has the Accessibility UI; every other OS serves the API only.
+    if cfg!(not(target_os = "macos")) || std::env::var("MYPAL_HEADLESS").is_ok_and(|v| v == "1") {
+        shared.ui.lock().unwrap().agent = serde_json::json!({"headless": true, "platform": std::env::consts::OS});
         rt.block_on(async { tokio::signal::ctrl_c().await.ok() });
+        shared.stop_chirondb();
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
     ui::run(shared, rt.handle().clone());
     Ok(())
 }
@@ -133,13 +162,33 @@ async fn health_loop(s: Arc<Shared>) {
         s.refresh_config().await;
         let st = s.pal.read().await.status().await;
         let chiron = st["chirondb"]["ok"] == true;
-        let meridian = st["meridian"]["ok"] == true;
+        let meridian = st["llm"]["ok"] == true;
         let line = match (chiron, meridian) {
             (true, true) if st["demo_mode"] == true => "Demo mode — no LLM provider configured".to_string(),
             (true, true) => format!("Stack OK · {} mistakes remembered", st["counts"]["mistakes"]),
-            (false, _) => "ChironDB down — run: docker compose up -d".to_string(),
-            (_, false) => "Meridian down — run: docker compose up -d".to_string(),
+            (false, _) => format!("ChironDB down — {}", mypal_core::CHIRON_FIX),
+            (_, false) => format!("AI provider down — {}", st["llm"]["fix"].as_str().unwrap_or("check Settings")),
         };
+        // Restart only a ChironDB this agent started and that exited. One it found running (Docker,
+        // another agent) is never replaced: an empty store of ours would take its port.
+        if !chiron && s.chirondb.lock().unwrap().as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
+            let url = s.pal.read().await.cfg.chirondb_url.clone();
+            if let Ok(child) = tokio::task::spawn_blocking(move || sidecar::ensure_chirondb(&url)).await {
+                // Shutdown sets STOPPING before it takes the child under this lock: check both together.
+                let late = {
+                    let mut slot = s.chirondb.lock().unwrap();
+                    if sidecar::STOPPING.load(Ordering::SeqCst) {
+                        child
+                    } else {
+                        *slot = child;
+                        None
+                    }
+                };
+                if let Some(mut c) = late {
+                    let _ = tokio::task::spawn_blocking(move || sidecar::stop(&mut c)).await;
+                }
+            }
+        }
         if chiron && meridian && st["queued"].as_u64().unwrap_or(0) > 0 {
             let _ = s.pal.read().await.flush_queue().await;
         }
@@ -149,5 +198,20 @@ async fn health_loop(s: Arc<Shared>) {
             u.stack_ok = chiron && meridian;
         }
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn token_is_64_hex() {
+        // Only test in this crate that touches MYPAL_HOME; add a shared lock if another appears.
+        let dir = std::env::temp_dir().join(format!("mypal-token-test-{}", std::process::id()));
+        std::env::set_var("MYPAL_HOME", &dir);
+        let (a, b) = (super::token().unwrap(), super::token().unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        assert_eq!(a, b);
     }
 }

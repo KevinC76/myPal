@@ -34,13 +34,13 @@ const stack = computed(() => {
   const s = status.value
   if (!s) return { text: 'Checking', kind: 'out' }
   if (!s.chirondb.ok) return { text: 'ChironDB down', kind: 'out' }
-  if (!s.meridian.ok) return { text: 'Meridian down', kind: 'out' }
-  if (!s.meridian_key || !s.embed_dim) return { text: 'Not set up', kind: 'out' }
+  if (!s.llm.ok) return { text: 'AI provider down', kind: 'out' }
+  if (!s.llm_key || !s.embed_dim) return { text: 'Not set up', kind: 'out' }
   if (s.demo_mode) return { text: 'Demo mode', kind: 'out' }
   if (s.paused) return { text: 'Paused', kind: 'out' }
   return { text: 'Checking as you write', kind: 'in' }
 })
-const needsSetup = computed(() => status.value && (!status.value.meridian_key || !status.value.embed_dim))
+const needsSetup = computed(() => status.value && (!status.value.llm_key || !status.value.embed_dim))
 </script>
 
 <template>
@@ -60,10 +60,10 @@ const needsSetup = computed(() => status.value && (!status.value.meridian_key ||
       </div>
       <main class="container screen">
         <p v-if="needsSetup && route.view !== 'settings'" class="notice">
-          myPal is not connected to Meridian yet. <a href="#/settings">Finish setup</a>
+          myPal is not connected to an AI provider yet. <a href="#/settings">Finish setup</a>
         </p>
         <p v-if="status?.demo_mode && route.view !== 'settings'" class="notice">
-          Demo mode: Meridian has no LLM provider, so answers are placeholders. Add a provider key in <code>.env</code>.
+          Demo mode: the AI provider gives placeholder answers. Pick a real provider in <a href="#/settings">Settings</a>, or add a provider key to Meridian’s <code>.env</code>.
         </p>
         <component :is="current" :status="status" @changed="refresh" />
       </main>

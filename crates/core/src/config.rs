@@ -10,8 +10,17 @@ pub struct Config {
     pub mode: String,
     pub meridian_url: String,
     pub chirondb_url: String,
+    /// Chat provider id from `provider::PRESETS` (F7-AC8).
+    pub chat_provider: String,
+    /// Chat base URL; empty = the preset's default.
+    pub chat_url: String,
     pub chat_model: String,
+    /// Embeddings provider id, chosen apart from chat (F7-AC9).
+    pub embed_provider: String,
+    pub embed_url: String,
     pub embed_model: String,
+    /// Set by `init`: the embeddings the stored vectors were built with (provider|url|model).
+    pub embed_id: String,
     /// Set by `init` from the embedding model; collections are created with it.
     pub embed_dim: usize,
     /// Set by `init`: true when Meridian answers from its mock provider (no real LLM).
@@ -42,8 +51,13 @@ impl Default for Config {
             mode: "bundled".into(),
             meridian_url: "http://127.0.0.1:8000".into(),
             chirondb_url: "http://127.0.0.1:7401".into(),
+            chat_provider: "meridian".into(),
+            chat_url: String::new(),
             chat_model: "gpt-4o-mini".into(),
+            embed_provider: "meridian".into(),
+            embed_url: String::new(),
             embed_model: "text-embedding-3-small".into(),
+            embed_id: String::new(),
             embed_dim: 0,
             demo_mode: false,
             languages: vec!["en".into(), "id".into()],
@@ -70,9 +84,12 @@ impl Default for Config {
     }
 }
 
-/// `$MYPAL_HOME`, else `~/Library/Application Support/mypal`.
+/// `$MYPAL_HOME`, else `~/Library/Application Support/mypal` (macOS) or `%APPDATA%\mypal` (Windows).
 pub fn home() -> PathBuf {
     std::env::var_os("MYPAL_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        #[cfg(windows)]
+        return PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("mypal");
+        #[cfg(not(windows))]
         PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
             .join("Library/Application Support/mypal")
     })
@@ -107,14 +124,37 @@ impl Config {
             ),
             _ => serde_json::from_str(value).with_context(|| format!("bad value for {key}"))?,
         };
+        if key.ends_with("_provider") && crate::provider::preset(value).is_none() {
+            crate::user_bail!("unknown provider {value}");
+        }
+        if key == "embed_provider" && !crate::provider::preset(value).is_some_and(|p| p.embeddings) {
+            crate::user_bail!("{value} has no embeddings API: pick another provider for embeddings");
+        }
+        if key == "languages" && new.as_array().is_some_and(|a| a.is_empty()) {
+            crate::user_bail!("keep at least one language");
+        }
         v[key] = new;
         *self = serde_json::from_value(v)?;
         Ok(())
+    }
+
+    /// The embeddings the stored vectors must match: changing any part re-embeds (F8-AC10).
+    pub fn embed_identity(&self) -> String {
+        format!("{}|{}|{}", self.embed_provider, self.embed_url.trim().trim_end_matches('/'), self.embed_model)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn home_is_under_appdata() {
+        // The only test in this crate that reads or writes MYPAL_HOME or APPDATA.
+        std::env::remove_var("MYPAL_HOME");
+        std::env::set_var("APPDATA", r"C:\x");
+        assert_eq!(super::home(), std::path::PathBuf::from(r"C:\x\mypal"));
+    }
+
     #[test]
     fn suggest_words_defaults_on_and_is_settable() {
         let old: super::Config = serde_json::from_str(r#"{"debounce_ms": 500}"#).unwrap();
@@ -122,5 +162,18 @@ mod tests {
         let mut c = super::Config::default();
         c.set("suggest_words", "false").unwrap();
         assert!(!c.suggest_words);
+    }
+
+    #[test]
+    fn old_config_uses_meridian_and_providers_are_checked() {
+        let old: super::Config = serde_json::from_str(r#"{"chat_model": "gemini-3.5-flash-lite"}"#).unwrap();
+        assert_eq!((old.chat_provider.as_str(), old.embed_provider.as_str(), old.chat_url.as_str()), ("meridian", "meridian", ""));
+        let mut c = super::Config::default();
+        c.set("chat_provider", "anthropic").unwrap();
+        assert!(c.set("chat_provider", "nope").is_err());
+        assert!(c.set("embed_provider", "deepseek").unwrap_err().to_string().contains("no embeddings"));
+        assert!(c.set("languages", "").is_err());
+        c.set("languages", "en,zh,ja").unwrap();
+        assert_eq!(c.languages, ["en", "zh", "ja"]);
     }
 }

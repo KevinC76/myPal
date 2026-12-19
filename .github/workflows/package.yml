@@ -1,0 +1,145 @@
+name: package
+
+# Installers: target/release/myPal.dmg (macOS) and the NSIS setup .exe (Windows), unsigned.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    # workflow_dispatch needs this file on main; until it is merged, the branch runs it on push.
+    branches: [feat/installer]
+    paths:
+      - .github/workflows/package.yml
+      - scripts/package-windows.sh
+      - app/src-tauri/tauri.bundle-windows.conf.json
+      - app/src-tauri/windows/**
+      - Makefile
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            build: make dmg
+            installer: target/release/myPal.dmg
+          - os: windows-latest
+            build: scripts/package-windows.sh
+            installer: target/release/bundle/nsis/*-setup.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # Same key as build.yml, so a ChironDB built there is reused; the build step below then skips it.
+      - id: chirondb-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: target/chirondb
+          key: chirondb-9cbdca6-${{ runner.os }}-${{ hashFiles('scripts/chirondb-patches/**') }}
+      - run: scripts/build-chirondb.sh
+        shell: bash
+      - if: steps.chirondb-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/chirondb
+          key: chirondb-9cbdca6-${{ runner.os }}-${{ hashFiles('scripts/chirondb-patches/**') }}
+      - run: ${{ matrix.build }}
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myPal-${{ runner.os }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+      # macOS: the binaries inside the bundle pass the packaging smoke.
+      - if: runner.os == 'macOS'
+        run: scripts/package-smoke.sh target/release/bundle/macos/myPal.app/Contents/MacOS
+      # Windows: install silently, check the layout, then test the installed files.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'myPal'
+          Get-ChildItem $dir | Format-Table Name, Length
+          foreach ($f in 'mypal-app.exe', 'mypal-agent.exe', 'chirondb.exe', 'dist\index.html') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f in $dir" }
+          }
+          "INSTALL_DIR=$dir" | Out-File -Append $env:GITHUB_ENV
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/package-smoke.sh "$(cygpath -u "$INSTALL_DIR")"
+      # The installed agent, run in place: it serves the UI from dist\ beside it and starts the
+      # chirondb.exe beside it (temp MYPAL_HOME, ChironDB on 7431, agent on 7435).
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          H=$(mktemp -d)
+          printf '%s' '{"chirondb_url":"http://127.0.0.1:7431","meridian_url":"http://127.0.0.1:1"}' > "$H/config.json"
+          MYPAL_HOME="$(cygpath -m "$H")" MYPAL_PORT=7435 "$(cygpath -u "$INSTALL_DIR")/mypal-agent.exe" > "$H/agent.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -sf -H "x-mypal-token: $(cat "$H/api-token" 2>/dev/null)" http://127.0.0.1:7435/api/status > "$H/status" && break; sleep 0.5; done
+          T=$(cat "$H/api-token")
+          cat "$H/status"; echo
+          grep -q '"chirondb":{[^}]*"ok":true' "$H/status" || { cat "$H/agent.log"; exit 1; }
+          curl -sf http://127.0.0.1:7435/ | grep -q 'name="mypal-token"' || { echo "UI not served from dist"; exit 1; }
+          powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='chirondb.exe'\" | ForEach-Object { \$_.ExecutablePath }" | tee "$H/procs"
+          grep -qi 'myPal\\chirondb.exe' "$H/procs" || { echo "chirondb.exe not run from the install dir"; exit 1; }
+          echo "installed agent: chirondb ok, UI served, chirondb.exe from the install dir (left running)"
+      # Upgrade while myPal runs: the installed agent and its chirondb.exe from the step above hold
+      # their files open. The installer's hooks (app/src-tauri/windows/hooks.nsh) must stop them,
+      # so a second silent install succeeds and writes the binaries again.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = $env:INSTALL_DIR
+          $bins = 'mypal-agent.exe', 'chirondb.exe', 'mypal-app.exe'
+          function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$dir\*" }) }
+          $before = Running
+          $before | Format-Table ProcessId, ExecutablePath
+          if ($before.Count -lt 2) { throw "want the installed agent and its chirondb running, got $($before.Count)" }
+          # Date the installed binaries back: the installer writes them with the build's timestamps.
+          $old = Get-Date '2001-01-01'
+          foreach ($f in $bins) { (Get-Item (Join-Path $dir $f)).LastWriteTime = $old }
+          $setup = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "upgrade over a running myPal exited $($p.ExitCode)" }
+          foreach ($f in $bins) {
+            $t = (Get-Item (Join-Path $dir $f)).LastWriteTime
+            if ($t -lt $old.AddDays(1)) { throw "$f was not replaced (still $t)" }
+          }
+          if ((Running).Count -ne 0) { throw "installed processes still running after the upgrade" }
+          echo "upgrade over a running agent and chirondb.exe: exit 0, binaries replaced"
+      # Uninstall while myPal runs: start the installed agent again, then remove it silently.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = $env:INSTALL_DIR
+          $h = Join-Path $env:RUNNER_TEMP 'mypal-uninstall-home'
+          New-Item -ItemType Directory -Force $h | Out-Null
+          [IO.File]::WriteAllText((Join-Path $h 'config.json'), '{"chirondb_url":"http://127.0.0.1:7431","meridian_url":"http://127.0.0.1:1"}')
+          $env:MYPAL_HOME = $h; $env:MYPAL_PORT = '7435'
+          Start-Process -FilePath (Join-Path $dir 'mypal-agent.exe') -WindowStyle Hidden
+          $up = $false
+          foreach ($i in 1..60) {
+            try { Invoke-RestMethod -Headers @{ 'x-mypal-token' = (Get-Content (Join-Path $h 'api-token') -ErrorAction Stop) } http://127.0.0.1:7435/api/status | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
+          }
+          if (-not $up) { throw "installed agent did not start again" }
+          $n = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$dir\*" }).Count
+          if ($n -lt 2) { throw "want the installed agent and its chirondb running, got $n" }
+          # The uninstaller copies itself to %TEMP% and returns at once: poll for the files.
+          Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          $gone = $false
+          foreach ($i in 1..120) {
+            if (-not (Test-Path (Join-Path $dir 'mypal-agent.exe')) -and -not (Test-Path (Join-Path $dir 'chirondb.exe')) -and -not (Test-Path (Join-Path $dir 'mypal-app.exe'))) { $gone = $true; break }
+            Start-Sleep -Milliseconds 500
+          }
+          if (Test-Path $dir) { Get-ChildItem -Recurse $dir | Format-Table FullName }
+          if (-not $gone) { throw "binaries still in $dir after uninstall" }
+          echo "uninstall over a running agent and chirondb.exe: binaries removed"

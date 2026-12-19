@@ -138,6 +138,8 @@ define_class!(
         }
         #[unsafe(method(quit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
+            // terminate exits without unwinding: stop the ChironDB we started first.
+            with(|a| a.shared.stop_chirondb());
             let mtm = MainThreadMarker::new().unwrap();
             NSApplication::sharedApplication(mtm).terminate(None);
         }

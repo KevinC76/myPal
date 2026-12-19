@@ -6,14 +6,17 @@ edition = "2021"
 [dependencies]
 anyhow = "1.0.105"
 axum = "0.8.9"
-block2 = "0.6.2"
-core-foundation = "0.10.1"
-core-graphics = { version = "0.25.0", features = ["elcapitan"] } # post_to_pid
 mypal-core = { version = "0.1.0", path = "../core" }
-objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSWindow", "NSPanel", "NSView", "NSBox", "NSColor", "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSTextField", "NSMenu", "NSMenuItem", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSGraphics", "NSText", "NSFont", "NSStackView", "NSLayoutConstraint", "NSButtonCell", "NSActionCell", "NSCell", "NSUserInterfaceLayout", "NSImage", "NSImageView"] }
-objc2-foundation = "0.3.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+core-foundation = "0.10.1"
+core-graphics = { version = "0.25.0", features = ["elcapitan"] } # post_to_pid
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSWindow", "NSPanel", "NSView", "NSBox", "NSColor", "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSTextField", "NSMenu", "NSMenuItem", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSGraphics", "NSText", "NSFont", "NSStackView", "NSLayoutConstraint", "NSButtonCell", "NSActionCell", "NSCell", "NSUserInterfaceLayout", "NSImage", "NSImageView"] }
+objc2-foundation = "0.3.2"

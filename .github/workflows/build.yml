@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+    branches: ["feat/**", main]
+  workflow_dispatch:
+
+# A newer push to the same branch supersedes the running one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Windows needs no Accessibility; macOS runners run only the headless tests.
+      - run: cargo test -p mypal-core -p mypal-agent
+      # mypal-app: tauri's generate_context! embeds app/dist (frontendDist), so build the UI first.
+      - run: npm --prefix app ci && npm --prefix app run build
+      - run: cargo build --release -p mypal-agent -p mypal-core -p mypal-app
+      # Bundled ChironDB (pinned + scripts/chirondb-patches, no jemalloc), then the packaging smoke against the release agent.
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # restore/save apart, so a failing smoke does not throw away a 15-minute ChironDB build.
+      - id: chirondb-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: target/chirondb
+          key: chirondb-9cbdca6-${{ runner.os }}-${{ hashFiles('scripts/chirondb-patches/**') }}
+      - run: scripts/build-chirondb.sh
+        shell: bash
+      - if: steps.chirondb-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/chirondb
+          key: chirondb-9cbdca6-${{ runner.os }}-${{ hashFiles('scripts/chirondb-patches/**') }}
+      - run: scripts/package-smoke.sh target/release target/chirondb/bin
+        shell: bash

@@ -1,19 +1,117 @@
 <p align="center"><img src="docs/assets/logo-256.png" width="128" height="128" alt="myPal logo: a smiling bear"></p>
 
-# myPal — a writing assistant that learns your mistakes
+<h1 align="center">myPal</h1>
+
+<p align="center"><b>A writing assistant that learns your mistakes.</b><br>
+It checks what you write, remembers what you get wrong, and turns it into practice.</p>
+
+<p align="center">
+  <a href="https://github.com/KevinC76/myPal/actions/workflows/build.yml"><img src="https://github.com/KevinC76/myPal/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-92745B" alt="macOS, Apple Silicon">
+  <img src="https://img.shields.io/badge/Windows-x64%20(phase%201)-92745B" alt="Windows x64, phase 1">
+  <img src="https://img.shields.io/badge/storage-ChironDB-C092AD" alt="Storage: ChironDB">
+  <img src="https://img.shields.io/badge/LLM-any%20provider-C092AD" alt="LLM: any provider">
+</p>
+
+<p align="center"><img src="docs/assets/demo.gif" width="860" alt="myPal in use: Improve finds two mistakes in a sentence, one is fixed, a rewrite is copied; Translate turns Indonesian into English; the Mistakes view lists the patterns it learned"></p>
 
 > Working name (repository `myPal`).
 
-A background writing assistant for macOS. Like Grammarly, it watches the text field you are typing
-in and underlines mistakes in place. Unlike Grammarly, it remembers every mistake: recurring
+A background writing assistant. Like Grammarly, it watches the text field you are typing in and
+underlines mistakes in place (macOS). Unlike Grammarly, it remembers every mistake: recurring
 patterns show up as your common mistakes, practice is built from your own history, and because
 checking is done by an LLM it works in any language. The desktop app adds a DeepL-style
 translator, sentence and word improvement, and a goal mode for deliberate learning.
 
-It is a showcase for the Gaussian stack: **GaussMeridian** routes every LLM call, and **ChironDB**
-stores everything (relational tables, vectors, and BM25 + vector hybrid search in one engine).
+It is a showcase for the Gaussian stack: **ChironDB** stores everything (relational tables,
+vectors, and BM25 + vector hybrid search in one engine) and ships inside the installer;
+**GaussMeridian** routes LLM calls, or you pick any OpenAI-compatible provider (OpenAI, Gemini,
+Claude, DeepSeek, OpenRouter, Ollama, vLLM, or your own gateway).
 
-## Quickstart
+## What it looks like
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/mistakes-mypal.png" alt="Mistakes view: recurring patterns such as 'Verbs take -es with he, she, or it' with examples, a trend line and how often each happened"><br><b>Mistakes.</b> Every mistake you fix is grouped into a pattern you can learn from, with examples and a trend.</td>
+    <td width="50%"><img src="docs/assets/screenshots/improve.png" alt="Improve view: 'go' corrected to 'went' and 'discuss about' to 'discuss', each with an explanation and Fix and Not a mistake buttons"><br><b>Improve.</b> Finds mistakes with an explanation, rewrites in four tones, and copies the result.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/translate.png" alt="Translate view: Indonesian text detected and translated into English, with a copy button"><br><b>Translate.</b> Detects the language, translates in natural, formal or informal style, and offers other words on a click.</td>
+    <td width="50%"><img src="docs/assets/screenshots/goals.png" alt="Goals view: the goal 'Use past tense correctly in my weekly reports' with its patterns, drill results and next review"><br><b>Goals.</b> Practice built from your own mistakes, with spaced review.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/settings.png" alt="Settings, AI model: GaussMeridian chosen for chat with the model gemini-3.5-flash-lite, embeddings chosen separately"><br><b>Any AI provider.</b> Chat and embeddings are chosen separately; keys stay in the Keychain or Credential Manager.</td>
+    <td width="50%"><img src="docs/assets/screenshots/mistakes-dark.png" alt="The Mistakes view in the dark theme"><br><b>Three themes.</b> myPal, Light and Dark.</td>
+  </tr>
+</table>
+
+Screenshots and the demo come from the demo data set (`scripts/demo-seed.sh`), not a real user's
+history.
+
+## Install
+
+Two installers, neither needing Docker: each brings its own ChironDB, which myPal starts and
+stops itself. myPal starts it only when it opens and nothing answers on ChironDB's port (7401),
+and stops it when you Quit myPal. If you also keep the Docker ChironDB, start Docker before you
+open myPal: otherwise myPal starts its own, empty ChironDB on 7401 until you Quit it. A ChironDB
+myPal did not start (Docker's) is never replaced: when it goes down, myPal says "ChironDB down".
+
+- **macOS** (Apple Silicon): `myPal.dmg`. Open it and drag `myPal.app` to Applications.
+- **Windows** (x64): `myPal_0.1.0_x64-setup.exe`. It installs for the current user in
+  `%LOCALAPPDATA%\myPal`, with no administrator rights. On Windows myPal is the app window, the
+  local API and a tray icon (Open, Quit); it does not check text inside other apps yet.
+
+Download them from the latest run of the
+[package workflow](https://github.com/KevinC76/myPal/actions/workflows/package.yml) (Artifacts:
+`myPal-macOS`, `myPal-Windows`; each is a zip holding the installer), or from a release once one is
+published. Downloading an artifact needs a signed-in GitHub account, and artifacts expire 90 days
+after their run. Or build them: `make dmg` on a Mac, `scripts/package-windows.sh` in Git Bash on Windows.
+
+**The installers are not signed.** The first time you open myPal:
+
+- macOS: open it once (macOS refuses), then go to System Settings › Privacy and Security and click
+  **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/myPal.app` before opening
+  it. On macOS 14 and earlier, right-click `myPal.app` › Open, then Open again, also works.
+- Windows: SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
+
+**One user per Mac or PC.** myPal's ports (7410 for the agent, 7401 for ChironDB) are per
+machine, not per account. If a second account on the same machine opens myPal while the first
+account's myPal runs, it sees the first account's myPal and data. Use myPal from one account only.
+
+**Upgrading.** Quit myPal first (menu bar on macOS, tray on Windows), then install the new
+version over the old one. Your data and settings stay. On Windows the installer also stops a
+myPal that is still running.
+
+**Uninstalling.** macOS: Quit myPal and drag `myPal.app` to the Bin. Windows: Settings › Apps ›
+myPal › Uninstall. Neither removes your data. On Windows the uninstaller's "Delete the
+application data" box removes only `%APPDATA%\id.gaussian.mypal` (the window's cache), not your
+myPal data. To remove that too, delete the folder `%APPDATA%\mypal` (settings, API token,
+ChironDB's files) and, in Credential Manager › Windows Credentials, the generic credentials
+whose names end in `.mypal` (your provider keys; `cmdkey /list` shows them,
+`cmdkey /delete:NAME` removes one). On macOS delete `~/Library/Application Support/mypal` and
+the Keychain items of service `mypal` (Keychain Access, search "mypal").
+
+**First run.** Open Settings › AI model and pick a provider (OpenAI, Gemini, Claude, Ollama, …)
+with its key, for chat and for embeddings. Saving the embeddings choice sets myPal up (the
+ChironDB tables); **Set up myPal** in Settings does the same. Meridian is optional: you need it
+only if you choose it as the provider. On macOS, grant Accessibility when asked (Settings walks
+through it). Your data is in `~/Library/Application Support/mypal` (macOS) or `%APPDATA%\mypal`
+(Windows); ChironDB keeps its files in the `chirondb` folder there.
+
+**Moving your data from the Docker setup.** The installed myPal starts its own ChironDB only
+when nothing answers on its port (7401), so stop the Docker one first:
+
+1. In the Docker-backed myPal: Settings › **Export everything**, and save the file.
+2. `docker compose stop chirondb`
+3. Quit myPal, then open the installed myPal from Applications (macOS) or the Start menu
+   (Windows); it starts the bundled ChironDB, which is empty.
+4. Settings › **Set up myPal** (labelled **Check connection** once myPal was set up before). It
+   creates the tables and vector collections in the new ChironDB; Import fails without them. Keep
+   the AI model settings you had: the installed app reads the same settings file, and Import
+   embeds your data again with the embeddings model chosen there.
+5. Settings › **Import an export**, and pick the exported file.
+
+## Quickstart (from source)
 
 Needs Docker (Docker Desktop, OrbStack or Colima), Rust, Node 18+ and the Xcode command line tools.
 
@@ -31,9 +129,17 @@ ChironDB schema the first time. Then grant myPal **Accessibility** access when m
 > The `kevinchiputra/chirondb:0.7.5` image is not published yet; until it is, build it from the
 > ChironDB OSS repository at release 0.7.5 (see `docs/requirements.md`, Risks).
 
-### An LLM for Meridian
+### An LLM
 
-Without a provider Meridian answers from its mock provider and the app shows **demo mode**. Pick one:
+Settings › AI model picks the provider for chat and, separately, for embeddings: GaussMeridian
+(the default), OpenAI, Google Gemini, Anthropic Claude, DeepSeek, OpenRouter, Ollama, vLLM, or
+Custom for any other OpenAI-compatible API (Token Router, a gateway of your own). Keys go to the
+macOS Keychain; the model field lists the provider's own models. Claude and DeepSeek have no
+embeddings API, so pick another provider for embeddings. Changing embeddings rebuilds the stored
+vectors from your data; nothing is deleted.
+
+With Meridian and no provider behind it, Meridian answers from its mock provider and the app
+shows **demo mode**. Give Meridian a model:
 
 - **A provider key** in `.env` (Gemini is the one Meridian 3.0.0 routes reliably), then
   `docker compose up -d meridian`.
@@ -56,7 +162,9 @@ Without a provider Meridian answers from its mock provider and the app shows **d
   the sentence. A correct but weak word gets a mauve underline with a stronger one ("Better: huge");
   it is never stored as a mistake. A pink badge at the field's top-right corner counts the
   suggestions; click it for the list and pick one to apply it. ⌃⌥⌘K checks the selected text in apps that hide text positions; ⌃⌥⌘P pauses.
-  Password fields and the apps listed in Settings are never read.
+  Password fields and the apps listed in Settings are never read. Terminals are on that list by
+  default; remove Terminal there and myPal checks what you type in Terminal.app too (a fix is
+  retyped on the input line, so it works at a prompt or in `cat`, not in full-screen editors).
 - **The app** (menu bar › Open myPal): *Mistakes* (your recurring patterns, trends, examples of
   correct use), *Translate*, *Improve*, *Goals* (practice from your own mistakes, spaced review)
   and *Settings*, the last item of the sidebar (connection, languages, categories, clearer
@@ -118,16 +226,18 @@ every text in every view against its background in each theme (at least 4.5:1) a
 Built on 2026-12-14 on an Apple Silicon Mac with a local llama.cpp model behind Meridian.
 The test results:
 
-- unit and property tests: 52/52 (2026-12-17), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
-- the CLI-vs-API differential test: 50/50 (2026-12-17, also with Gemini);
-- the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks);
-- the stack smoke test: 21/21 (2026-12-17);
+- unit and property tests: 61/61 (2026-12-18, `cargo test --workspace`: 43 in mypal-core, 18 in mypal-agent; 56/56 earlier that day, before the sidecar and Windows tests), with the properties also run at a million cases each (2026-12-14) and at 100,000 (2026-12-17);
+- the CLI-vs-API differential test: 50/50 (2026-12-17, also with Gemini); 47/47 on 2026-12-18 on the demo store, which has no goal (three progress checks are per goal);
+- the UI end-to-end test: 20/20 (2026-12-17, with the brand v2 contrast, layout and theme checks); 2026-12-18 on the demo store: 20 of 21 with the new AI model and language steps, the goals step skipped because that store has no goal;
+- the stack smoke test: 21/21 (2026-12-18);
+- the packaging smoke (bundled ChironDB): 6/6 on this Mac against `target/debug` and in CI on macos-latest and windows-latest (https://github.com/KevinC76/myPal/actions/runs/50244946471, 2026-12-18, after the final review; step f: a ChironDB myPal did not start is not replaced); in https://github.com/KevinC76/myPal/actions/runs/50244946464 also against the dmg's binaries and the installed Windows files, plus an upgrade and an uninstall over a running agent on Windows. Earlier: 5/5 on this Mac against the binaries inside the release `myPal.app` from `myPal.dmg` (2026-12-18), and in CI on macos-latest and on windows-latest against the files the NSIS installer put in `%LOCALAPPDATA%\myPal` (https://github.com/KevinC76/myPal/actions/runs/50238597352);
+- the agent in Chrome: 32/32 (2026-12-18, after the provider change);
 - the agent end-to-end test in TextEdit: 18/18 (2026-12-17, with the badge step; the `have -> has` pattern unsuppressed for the run);
 - the agent in Chrome: 30/30 (2026-12-17, after fixing the two defects QA found: a sentence typed again in the same field was not checked again, and the badge state was not updated when focus left the field); 32/32 in QA's final pass on the merged branch, with the `have -> has` pattern unsuppressed for the run;
 - the overlay seen on screen (QA final pass, TextEdit): red, mauve and blue underlines, the canvas chip and the pink badge;
 - the latest acceptance test by Claude Code (run 7, 2026-12-17, Gemini): 46 of 55 criteria pass, 0 partial, 3 failing (those two browser steps and that suite's exit), 6 not exercised. QA verdict: `tests/results/qa-2026-12-17.md`. Reports are in
-[tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (`.dmg`, LaunchAgent
-install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
+[tests/results](tests/results); per-feature status is in `docs/requirements.md` § 10. Not done yet: a signed release (the `.dmg` and the NSIS `.exe` are unsigned;
+no LaunchAgent install), the published ChironDB 0.7.5 and arm64 Meridian images, Meridian on ChironDB (its own
 repository), testing on a test host, and the license files for publishing.
 
 - [Requirements](docs/requirements.md) — what it does, acceptance criteria, targets, phases.

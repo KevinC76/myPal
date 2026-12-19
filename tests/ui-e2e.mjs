@@ -32,7 +32,8 @@ const before = { mistakes: new Set((await api('/mistakes?limit=100000')).map((m)
 const cfg0 = await api('/config')
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] })
+const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
 await page.addInitScript(pageHelpers)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -126,15 +127,18 @@ try {
     }
     expect(JSON.stringify(outcomes) === '["accepted","dismissed"]', `recorded ${outcomes}`)
   })
-  await step('improve: rewrite and use it', async () => {
+  await step('improve: rewrite and copy it', async () => {
     const box = page.getByRole('textbox', { name: 'Text' })
-    await box.fill('i think we should maybe meet tomorrow if you can')
+    const typed = 'i think we should maybe meet tomorrow if you can'
+    await box.fill(typed)
     await page.locator('label[for="tformal"]').click()
     await page.getByRole('button', { name: 'Rewrite' }).click()
-    await page.getByRole('button', { name: 'Use this' }).first().waitFor(LLM)
+    await page.getByRole('button', { name: 'Copy', exact: true }).first().waitFor(LLM)
     const r = await page.locator('.fix-row p').first().textContent()
-    await page.getByRole('button', { name: 'Use this' }).first().click()
-    expect((await box.inputValue()) === r, 'rewrite not used')
+    await page.getByRole('button', { name: 'Copy', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Copied', exact: true }).waitFor()
+    expect((await clipboard()) === r, 'rewrite not copied')
+    expect((await box.inputValue()) === typed, 'copying changed the text')
   })
 
   await step('translate: as you type, detected source', async () => {
@@ -142,6 +146,29 @@ try {
     await page.locator('#tr-src').fill('Where is the train station?')
     await page.locator('.out-text .word').first().waitFor(LLM)
     expect(/Detected: English/.test(await page.locator('label[for="tr-src"]').textContent()), 'source not detected')
+  })
+  await step('translate: copy icon copies the translation', async () => {
+    const btn = page.getByRole('button', { name: 'Copy translation' })
+    expect(await btn.locator('svg').count() === 1, 'copy is not an icon')
+    await btn.click()
+    await page.getByRole('button', { name: 'Copied' }).waitFor()
+    const shown = (await page.locator('.out-text').textContent()).trim()
+    expect((await clipboard()).trim() === shown, 'translation not copied')
+  })
+  await step('translate: search the target language', async () => {
+    const into = page.locator('input[name="to"]')
+    expect(await into.inputValue() === 'Indonesian', `target shows "${await into.inputValue()}"`)
+    expect(await page.locator('#to-langs option').count() >= 30, 'no language list to search')
+    await into.fill('japanese')
+    await into.press('Enter')
+    await page.waitForFunction(() => location.hash.includes('to=ja'))
+    expect(await into.inputValue() === 'Japanese', 'name not shown after picking')
+    await into.fill('nowhere')
+    await into.blur()
+    expect(await into.inputValue() === 'Japanese' && page.url().includes('to=ja'), 'an unknown name changed the target')
+    await into.fill('id')
+    await into.press('Enter')
+    await page.waitForFunction(() => location.hash.includes('to=id'))
   })
   await step('translate: alternatives for a word', async () => {
     await page.locator('.out-text .word').first().click()
@@ -184,11 +211,60 @@ try {
     await page.waitForTimeout(600)
     expect((await api('/config')).categories.includes('style') === was, 'not restored')
   })
-  await step('settings: languages save', async () => {
-    await page.locator('input[name="languages"]').fill(cfg0.languages.join(', '))
-    await page.locator('input[name="languages"]').press('Enter')
+  await step('settings: languages are a scrolling checkbox list that persists', async () => {
+    const box = page.locator('.checks-scroll')
+    await box.waitFor()
+    const n = await box.locator('input[type="checkbox"]').count()
+    expect(n >= 60, `${n} languages listed`)
+    const { client, scroll } = await box.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }))
+    expect(scroll > client && client <= 240, `box ${client}px tall of ${scroll}px: not a scroll box`)
+    await page.locator('input[name="lang-search"]').fill('japan')
+    const found = await box.locator('label.check').allTextContents()
+    expect(found.length === 1 && found[0].trim() === 'Japanese', `search "japan" shows ${JSON.stringify(found)}`)
+    await page.locator('input[name="lang-search"]').fill('zz-none')
+    expect(await box.locator('label.check').count() === 0 && await box.getByText('No language matches').isVisible(), 'no empty-search message')
+    await page.locator('input[name="lang-search"]').fill('')
+    expect(await box.locator('label.check').count() === n, 'clearing the search does not bring the list back')
+    const ja = page.locator('input[name="lang-ja"]')
+    const was = await ja.isChecked()
+    await ja.scrollIntoViewIfNeeded()
+    await ja.setChecked(!was)
     await page.waitForTimeout(600)
-    expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages changed')
+    expect((await api('/config')).languages.includes('ja') === !was, 'Japanese not saved')
+    await ja.setChecked(was)
+    await page.waitForTimeout(600)
+    expect(JSON.stringify((await api('/config')).languages) === JSON.stringify(cfg0.languages), 'languages not restored')
+  })
+  await step('settings: AI model lists every provider, embeddings only those with embeddings', async () => {
+    const chat = await page.locator('select[name="chat-provider"] option').allTextContents()
+    for (const p of ['GaussMeridian', 'OpenAI', 'Google Gemini', 'Anthropic Claude', 'DeepSeek', 'OpenRouter', 'Ollama', 'vLLM', 'Custom (OpenAI-compatible)'])
+      expect(chat.includes(p), `chat has no ${p}`)
+    const embed = await page.locator('select[name="embed-provider"] option').allTextContents()
+    expect(!embed.includes('Anthropic Claude') && !embed.includes('DeepSeek'), 'embeddings offer a provider without embeddings')
+    await page.locator('select[name="chat-provider"]').selectOption('custom')
+    expect(await page.locator('input[name="chat-url"]').getAttribute('required') !== null, 'Custom needs a base URL')
+    await page.locator('select[name="chat-provider"]').selectOption(cfg0.chat_provider)
+    const listed = await api(`/models?provider=${cfg0.chat_provider}&url=`)
+    expect(Array.isArray(listed.ids), 'no model list answer')
+    const keys = await api('/providers')
+    expect(keys.every((p) => !('key' in p) && typeof p.key_set === 'boolean'), 'a key leaks through /providers')
+    expect((await api('/config')).chat_provider === cfg0.chat_provider, 'picking a provider saved it without the button')
+  })
+  await step('settings: Windows copy', async () => {
+    // Same agent, a Windows browser: the copy must not mention macOS-only things.
+    const winCtx = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', viewport: { width: 1280, height: 800 } })
+    try {
+      const w = await winCtx.newPage()
+      await w.goto(`${BASE}/#/settings`)
+      await w.locator('#s-ax').waitFor()
+      await w.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
+      const text = await w.locator('main.screen').innerText()
+      expect(text.includes('On Windows, myPal checks your writing in its own window for now: Improve and Translate.'), 'Windows sentence missing')
+      expect(text.includes('Checking inside other apps comes in a later version.'), 'later-version sentence missing')
+      expect(!text.includes('Accessibility') && !text.includes('⌃⌥⌘P'), 'macOS-only wording on Windows')
+      expect(text.includes('Credential Manager') && !text.includes('Keychain'), 'AI model help does not say Credential Manager')
+      expect(await w.locator('input[name="paused"]').count() === 0, 'pause checkbox shown on Windows')
+    } finally { await winCtx.close() }
   })
   await step('shell: Settings is the last sidebar item, at the bottom', async () => {
     await page.goto(`${BASE}/#/mistakes`)
@@ -231,16 +307,17 @@ try {
     await page.goto(`${BASE}/#/settings`)
     await page.locator('section.setting').first().waitFor()
     const fails = await page.evaluate(() => [...document.querySelectorAll('section.setting')].flatMap((sec) => {
-      const sel = 'h2, dl > div, fieldset, label.field, label.check, button, label.btn, p, .tag'
-      // A fieldset of checkboxes is checked through its checkboxes; a tag inside its sentence counts as sharing its row.
-      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !(el.matches('fieldset') && el.querySelector(sel)))
+      const sel = 'h2, h3, dl > div, fieldset, .checks-scroll, label.field, label.check, button, label.btn, p, .tag'
+      // A fieldset of checkboxes is checked through its checkboxes, the language scroll box as one item;
+      // a tag inside its sentence counts as sharing its row.
+      const items = [...sec.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !(el.matches('fieldset') && el.querySelector(sel)) && !el.parentElement.closest('.checks-scroll'))
       const out = []
       items.forEach((el, i) => {
         const prev = items[i - 1]
         if (prev && el.getBoundingClientRect().top < prev.getBoundingClientRect().bottom - 1) out.push(`${sec.id || sec.getAttribute('aria-labelledby')}: "${el.textContent.trim().slice(0, 20)}" shares a row with "${prev.textContent.trim().slice(0, 20)}"`)
       })
       const w = sec.getBoundingClientRect().width
-      for (const f of sec.querySelectorAll('label.field input, label.field textarea')) if (f.getBoundingClientRect().width < w - 2) out.push(`${f.name} is ${Math.round(f.getBoundingClientRect().width)}px of ${Math.round(w)}px`)
+      for (const f of sec.querySelectorAll('label.field input, label.field select, label.field textarea')) if (f.getBoundingClientRect().width < w - 2) out.push(`${f.name} is ${Math.round(f.getBoundingClientRect().width)}px of ${Math.round(w)}px`)
       return out
     }))
     expect(!fails.length, fails.join('; '))
