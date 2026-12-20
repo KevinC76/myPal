@@ -267,11 +267,23 @@ fn badge_rect(field: CGRect, bounds: CGRect, (w, h): (f64, f64)) -> CGRect {
 
 /// `read` of the value behind `lock`, kept in `last`; `last` itself while a writer holds the lock.
 /// The main thread never waits for the lock.
+/// How long the user must stop typing before an unfinished last sentence is checked.
+const TAIL_IDLE: Duration = Duration::from_secs(2);
+
 fn read_or_last<L, T: Clone>(lock: &tokio::sync::RwLock<L>, read: impl FnOnce(&L) -> T, last: &mut T) -> T {
     if let Ok(v) = lock.try_read() {
         *last = read(&v);
     }
     last.clone()
+}
+
+/// The menu-bar status, with the last failed check appended (a busy provider is no longer retried,
+/// so the user needs to see why no underline came).
+fn with_check_error(line: String, err: Option<&str>) -> String {
+    match err {
+        Some(e) => format!("{line} · Last check failed: {}", e.chars().take(60).collect::<String>()),
+        None => line,
+    }
 }
 
 /// A check result still applies: its sentence is still in the field (selection results carry their
@@ -571,7 +583,8 @@ impl Agent {
         // Results and status from async tasks.
         let (results, rewrites, status, actions) = {
             let mut u = self.shared.ui.lock().unwrap();
-            (std::mem::take(&mut u.results), u.rewrites.take(), u.status_line.clone(), std::mem::take(&mut u.actions))
+            let status = with_check_error(u.status_line.clone(), u.check_error.as_deref());
+            (std::mem::take(&mut u.results), u.rewrites.take(), status, std::mem::take(&mut u.actions))
         };
         let (paused, denylist, debounce) = self.settings();
         let trusted = ax::trusted(false);
@@ -679,9 +692,12 @@ impl Agent {
         }
         let idle = self.last_change.elapsed() >= Duration::from_millis(debounce);
         if idle && self.shared.inflight.load(Ordering::SeqCst) == 0 {
-            let fresh: Vec<String> = text::sentences(&value)
+            // Finished sentences after the debounce; an unfinished one (no final punctuation, as in a
+            // chat box) only after a longer pause, so half-typed text is not sent.
+            let tail = self.last_change.elapsed() >= TAIL_IDLE.max(Duration::from_millis(debounce));
+            let fresh: Vec<String> = text::finished_sentences(&value, tail)
                 .into_iter()
-                .map(|(_, s)| s.to_string())
+                .map(str::to_string)
                 .filter(|s| s.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !self.checked.contains(s))
                 .collect();
             for s in fresh {
@@ -719,40 +735,29 @@ impl Agent {
         let gen = self.gen;
         shared.inflight.fetch_add(1, Ordering::SeqCst);
         self.rt.spawn(async move {
-            let res = shared.pal.read().await.check(&sentence).await;
-            if std::env::var("MYPAL_DEBUG").is_ok() {
-                eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|v| v.iter().map(|s| &s.original).collect::<Vec<_>>()));
-            }
-            let checked = res.is_ok();
-            let spans = res.unwrap_or_default();
-            // Mistakes show at once; the suggestions below are slower and come as a second result.
-            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence: sentence.clone(), spans: spans.clone(), base });
-            shared.inflight.fetch_sub(1, Ordering::SeqCst);
-            if base.is_some() {
-                return;
-            }
             let (suggest, words) = {
                 let p = shared.pal.read().await;
                 (p.cfg.suggest_sentences, p.cfg.suggest_words)
             };
-            let mut more = vec![];
-            // Better words come from the check's mistakes so they never overlap one (F1-AC12); a
-            // failed check gives none, so no better word can sit on an unseen mistake.
-            if words && checked {
-                if let Ok(w) = shared.pal.read().await.better_words(&sentence, &spans).await {
-                    more.extend(w);
-                }
+            // One request per sentence: mistakes, better words and a clearer sentence come in one
+            // reply. The selection hotkey (`base`) needs only the mistakes.
+            let res = if base.is_some() {
+                shared.pal.read().await.check(&sentence).await.map(|mistakes| mypal_core::writing::Review { mistakes, more: vec![] })
+            } else {
+                shared.pal.read().await.review(&sentence, words, suggest).await
+            };
+            if std::env::var("MYPAL_DEBUG").is_ok() {
+                eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|r| r.mistakes.iter().chain(&r.more).map(|s| &s.original).collect::<Vec<_>>()));
             }
-            // Also when the check found mistakes: small models flag correct words, so a sentence
-            // rarely comes back clean. A fix inside it later drops this suggestion (its text changed).
-            if suggest {
-                if let Ok(Some(better)) = shared.pal.read().await.better_sentence(&sentence).await {
-                    more.push(better);
-                }
-            }
-            if !more.is_empty() {
+            shared.ui.lock().unwrap().check_error = res.as_ref().err().map(|e| format!("{e:#}"));
+            let r = res.unwrap_or_default();
+            // Mistakes show at once; suggestions follow as a second result (a sentence edited
+            // meanwhile drops them, see `add_marks`).
+            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence: sentence.clone(), spans: r.mistakes, base });
+            shared.inflight.fetch_sub(1, Ordering::SeqCst);
+            if !r.more.is_empty() {
                 // shortcut: a sentence fixed before this arrives gets no suggestions (it is not re-checked).
-                shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans: more, base });
+                shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans: r.more, base });
             }
         });
     }
@@ -1411,6 +1416,14 @@ mod tests {
         assert!(contains(screens[1], b.origin.x, b.origin.y) && contains(screens[1], b.origin.x + w - 1.0, b.origin.y + h - 1.0));
         // Scrolled out of its scroll view: no badge.
         assert!(badge_place(rect(100.0, 100.0, 400.0, 200.0), Some(rect(0.0, 400.0, 800.0, 300.0)), &screens, 900.0, 2).is_none());
+    }
+
+    #[test]
+    fn a_failed_check_shows_in_the_menu_bar_status() {
+        assert_eq!(with_check_error("Stack OK".into(), None), "Stack OK");
+        let l = with_check_error("Stack OK".into(), Some("Google Gemini /chat/completions: HTTP 503 Service Unavailable: {long body}"));
+        assert!(l.starts_with("Stack OK · Last check failed: Google Gemini"), "{l}");
+        assert!(l.chars().count() < 120, "{l}");
     }
 
     #[test]

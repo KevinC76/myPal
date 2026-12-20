@@ -1,0 +1,41 @@
+name: tag
+
+# Every merge to main makes the next version tag and starts the release (see .github/RELEASING.md).
+# The pull request's label picks the bump of x.y.z:
+#   release:x   full release          1.4.2 -> 2.0.0
+#   release:y   major feature/change  1.4.2 -> 1.5.0
+#   (none)      fix or minor change   1.4.2 -> 1.4.3
+#   no-release  no tag (docs, CI)
+on:
+  push:
+    branches: [main]
+
+# One tag at a time: two quick merges must not pick the same number.
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # create the tag
+  actions: write    # start `package` on it: a tag made with GITHUB_TOKEN triggers no workflow
+  pull-requests: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[].labels[].name')
+          if grep -qx 'no-release' <<<"$labels"; then echo "no-release: no tag"; exit 0; fi
+          bump=z
+          grep -qx 'release:y' <<<"$labels" && bump=y
+          grep -qx 'release:x' <<<"$labels" && bump=x
+          latest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          next="v$(.github/tools/next-version.sh "${latest:-v0.0.0}" "$bump")"
+          echo "latest ${latest:-none}, bump $bump -> $next"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$next" -f sha="$GITHUB_SHA" >/dev/null
+          gh workflow run package.yml --repo "$GITHUB_REPOSITORY" --ref "$next"

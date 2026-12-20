@@ -192,24 +192,28 @@ impl Pal {
             return Ok(None);
         }
         let reply = self.llm.chat(BETTER, s, 0.0).await?;
-        let v = extract_json(&reply).unwrap_or_default();
-        let better = v["better"].as_str().unwrap_or("").trim();
-        if !worth_it(s, better, &self.cfg.languages) {
-            return Ok(None);
-        }
-        let language = detect_among(s, &self.cfg.languages).unwrap_or_else(|| detect_lang(s));
-        Ok(Some(Span {
-            offset: 0,
-            length: text::utf16_len(s),
-            original: s.into(),
-            correction: better.into(),
-            category: "clarity".into(),
-            explanation: v["why"].as_str().unwrap_or("").trim().into(),
-            language,
-            sentence: s.into(),
-            at: 0,
-        }))
+        Ok(better_span(s, &extract_json(&reply).unwrap_or_default(), &self.cfg.languages))
     }
+}
+
+/// The whole-sentence "clarity" span for a `{"better": ..., "why": ...}` object, when the rewrite
+/// is worth showing (`worth_it`). `s` is the trimmed sentence.
+fn better_span(s: &str, v: &serde_json::Value, langs: &[String]) -> Option<Span> {
+    let better = v["better"].as_str().unwrap_or("").trim();
+    if !worth_it(s, better, langs) {
+        return None;
+    }
+    Some(Span {
+        offset: 0,
+        length: text::utf16_len(s),
+        original: s.into(),
+        correction: better.into(),
+        category: "clarity".into(),
+        explanation: v["why"].as_str().unwrap_or("").trim().into(),
+        language: detect_among(s, langs).unwrap_or_else(|| detect_lang(s)),
+        sentence: s.into(),
+        at: 0,
+    })
 }
 
 const WORDS: &str = r#"You help a writer choose stronger words. Given a text, find words or short phrases that are correct but weak, vague or unnatural, and give one stronger word or phrase for each, with the same meaning and in the same language. Never report mistakes (spelling, grammar, punctuation): only correct wording that could be stronger. Never translate. At most 3, each the SHORTEST exact substring of the text.
@@ -282,6 +286,72 @@ impl Pal {
     }
 }
 
+/// What one combined call returns for a sentence: the mistakes, and the optional suggestions
+/// (category "word" and "clarity") that are not mistakes.
+#[derive(Debug, Default)]
+pub struct Review {
+    pub mistakes: Vec<Span>,
+    pub more: Vec<Span>,
+}
+
+const WORDS_ADDON: &str = r#"
+In the same JSON object also add "words": at most 3 words or short phrases that are correct but weak, vague or unnatural, each {"original":"<the SHORTEST exact substring>","better":"<one stronger word or phrase, same meaning, same language>","why":"<one short reason>"}. Never put a mistake there. Use [] when the wording is already strong."#;
+
+const BETTER_ADDON: &str = r#"
+Also add "better": {"better":"<the whole sentence rewritten clearly shorter, clearer or more direct, with the same meaning, the same facts and the same language>","why":"<one short reason>"}, or null when the sentence is already clear. Do not change correct wording just to change it."#;
+
+/// The check prompt, plus only the sections the user wants: fewer tokens per request.
+pub fn review_system(words: bool, better: bool) -> String {
+    let mut s = crate::check::SYSTEM.to_string();
+    if words {
+        s.push_str(WORDS_ADDON);
+    }
+    if better {
+        s.push_str(BETTER_ADDON);
+    }
+    s
+}
+
+/// Validate a combined reply against the real sentence. Pure. A section that is absent, malformed
+/// or not asked for yields nothing; the mistakes never depend on the other sections.
+#[allow(clippy::too_many_arguments)]
+pub fn parse_review(input: &str, reply: &str, hint: &str, enabled: &[String], ignored: &HashSet<String>, langs: &[String], words: bool, better: bool) -> Review {
+    let mistakes = parse_spans(input, reply, hint, enabled, ignored);
+    let mut more = vec![];
+    if let Some(v) = extract_json(reply) {
+        if words {
+            let mut w = word_spans(input, reply, hint, ignored, &mistakes);
+            w.retain(|s| same_language(s, langs));
+            more.extend(w);
+        }
+        if better {
+            more.extend(better_span(input.trim(), &v["better"], langs));
+        }
+    }
+    Review { mistakes, more }
+}
+
+impl Pal {
+    /// Mistakes plus better words and a clearer sentence in ONE request (a sentence of fewer than
+    /// 8 words gets no clearer-sentence section, as in `better_sentence`).
+    pub async fn review(&self, sentence: &str, words: bool, better: bool) -> Result<Review> {
+        let s = sentence.trim();
+        if s.is_empty() {
+            return Ok(Review::default());
+        }
+        let better = better && s.split_whitespace().count() >= 8;
+        let hint = self.hint(sentence);
+        let user = format!(
+            "Language hint: {}. User writes in: {}.\nText:\n{sentence}",
+            hint.as_deref().unwrap_or("detect it"),
+            self.cfg.languages.join(", ")
+        );
+        let reply = self.llm.chat(&review_system(words, better), &user, 0.0).await?;
+        let ignored = self.ignored_originals().await.unwrap_or_default();
+        Ok(parse_review(sentence, &reply, hint.as_deref().unwrap_or("en"), &self.cfg.categories, &ignored, &self.cfg.languages, words, better))
+    }
+}
+
 /// ponytail: small models ignore the register instruction, so Indonesian (where it is a pronoun
 /// switch) is enforced by rule: formal uses "Anda", informal "kamu". Other languages rely on the
 /// prompt; add a rule here when a language needs it (German Sie/du also changes verbs).
@@ -321,6 +391,58 @@ pub fn indonesian_register(text: &str, formal: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::indonesian_register as r;
+
+    const REVIEW_INPUT: &str = "The new office is very big and she go there every single day of the week.";
+    const REVIEW_REPLY: &str = r#"{"language":"en",
+ "mistakes":[{"original":"go","correction":"goes","category":"grammar","explanation":"Third person."}],
+ "words":[{"original":"very big","better":"huge","why":"One strong word."}],
+ "better":{"better":"The new office is huge and she goes there daily.","why":"Shorter."}}"#;
+
+    fn review(reply: &str, words: bool, better: bool) -> super::Review {
+        let enabled: Vec<String> = crate::config::CATEGORIES.iter().map(|s| s.to_string()).collect();
+        let langs = vec!["en".to_string(), "id".to_string()];
+        super::parse_review(REVIEW_INPUT, reply, "en", &enabled, &Default::default(), &langs, words, better)
+    }
+
+    #[test]
+    fn review_reply_gives_mistakes_words_and_better() {
+        let r = review(REVIEW_REPLY, true, true);
+        assert_eq!(r.mistakes.len(), 1);
+        assert_eq!(r.mistakes[0].category, "grammar");
+        let cats: Vec<&str> = r.more.iter().map(|s| s.category.as_str()).collect();
+        assert_eq!(cats, ["word", "clarity"]);
+    }
+
+    #[test]
+    fn review_ignores_sections_not_asked_for() {
+        let r = review(REVIEW_REPLY, false, false);
+        assert_eq!(r.mistakes.len(), 1);
+        assert!(r.more.is_empty());
+        let only_words: Vec<String> = review(REVIEW_REPLY, true, false).more.into_iter().map(|s| s.category).collect();
+        assert_eq!(only_words, ["word"]);
+    }
+
+    #[test]
+    fn review_survives_a_missing_section() {
+        let r = review(r#"{"language":"en","mistakes":[{"original":"go","correction":"goes","category":"grammar"}]}"#, true, true);
+        assert_eq!(r.mistakes.len(), 1);
+        assert!(r.more.is_empty());
+    }
+
+    #[test]
+    fn review_of_non_json_is_empty() {
+        let r = review("sorry, I cannot", true, true);
+        assert!(r.mistakes.is_empty() && r.more.is_empty());
+    }
+
+    #[test]
+    fn review_system_carries_only_wanted_sections() {
+        assert_eq!(super::review_system(false, false), crate::check::SYSTEM);
+        let w = super::review_system(true, false);
+        assert!(w.contains("\"words\"") && !w.contains("clearly shorter"));
+        let b = super::review_system(false, true);
+        assert!(b.contains("clearly shorter") && !b.contains("\"words\""));
+    }
 
     #[test]
     fn runaway_translation() {

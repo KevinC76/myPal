@@ -50,10 +50,11 @@ pub fn key_account(provider: &str, meridian_url: &str) -> String {
 }
 
 /// How long to wait before retry `attempt` (0-based) after an answer with `status`, or None to stop.
-/// A provider hiccup shows as a 5xx (503 from a busy router, 500 from embeddings), a rate limit as
-/// 429 (Gemini's free tier): up to 3 retries, 1 s, 2 s, 4 s. Any other status is final.
+/// A rate limit (429, Gemini's free tier) gets one retry after 2 s. Every other status is final: a
+/// busy provider (503) fails at once so the user sees the error and retries by hand, and each
+/// retry is a billed request.
 fn retry_delay(status: u16, attempt: u32) -> Option<std::time::Duration> {
-    (attempt < 3 && (status == 429 || (500..600).contains(&status))).then(|| std::time::Duration::from_secs(1 << attempt))
+    (attempt == 0 && status == 429).then(|| std::time::Duration::from_secs(2))
 }
 
 /// One provider endpoint: where to send, with which key and model.
@@ -197,6 +198,9 @@ impl Llm {
         let mut attempt = 0;
         let res = loop {
             let res = req.try_clone().context("request cannot be resent")?.timeout(std::time::Duration::from_secs(120)).send().await?;
+            if std::env::var("MYPAL_DEBUG").is_ok() {
+                eprintln!("llm {path} attempt {attempt} -> {}", res.status());
+            }
             match retry_delay(res.status().as_u16(), attempt) {
                 Some(wait) => {
                     tokio::time::sleep(wait).await;
@@ -288,14 +292,63 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn retries_busy_and_failing_providers_with_backoff() {
-        for status in [429, 500, 503] {
-            let waits: Vec<_> = (0..4).map(|a| retry_delay(status, a)).collect();
-            assert_eq!(waits, [Some(Duration::from_secs(1)), Some(Duration::from_secs(2)), Some(Duration::from_secs(4)), None], "{status}");
-        }
-        for status in [200, 400, 401, 404, 422] {
+    fn retries_a_rate_limit_once() {
+        assert_eq!(retry_delay(429, 0), Some(Duration::from_secs(2)));
+        assert_eq!(retry_delay(429, 1), None);
+        for status in [500, 502, 503, 504, 200, 400, 401, 404, 422] {
             assert_eq!(retry_delay(status, 0), None, "{status} fails fast or succeeds");
         }
+    }
+
+    /// A server on a free port that answers every request with `status` and counts them.
+    fn mock_provider(status: u16) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                let mut buf = vec![0u8; 16384];
+                let mut n = 0;
+                // Headers, then the body Content-Length announces.
+                loop {
+                    n += c.read(&mut buf[n..]).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                    if let Some(i) = head.find("\r\n\r\n") {
+                        let len = head.to_lowercase().split("content-length: ").nth(1).and_then(|r| r.split("\r\n").next()).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        if n >= i + 4 + len {
+                            break;
+                        }
+                    } else if n == 0 {
+                        break;
+                    }
+                }
+                seen.fetch_add(1, Ordering::SeqCst);
+                let body = r#"{"error":"mock"}"#;
+                let _ = write!(c, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (base, count)
+    }
+
+    async fn requests_for(status: u16) -> (bool, usize) {
+        let (base, count) = mock_provider(status);
+        let mut llm = Llm::new(&Config::default());
+        llm.chat = Endpoint { provider: "custom".into(), base, key: None, model: "m".into() };
+        let failed = llm.chat("s", "u", 0.0).await.is_err();
+        (failed, count.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_503_costs_one_request() {
+        assert_eq!(requests_for(503).await, (true, 1));
+    }
+
+    #[tokio::test]
+    async fn a_429_costs_two_requests() {
+        assert_eq!(requests_for(429).await, (true, 2));
     }
 
     #[test]

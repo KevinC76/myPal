@@ -1,13 +1,13 @@
 [package]
 name = "mypal-agent"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
 axum = "0.8.9"
-mypal-core = { version = "0.1.1", path = "../core" }
+mypal-core = { version = "0.1.2", path = "../core" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }
