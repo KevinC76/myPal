@@ -277,6 +277,15 @@ fn read_or_last<L, T: Clone>(lock: &tokio::sync::RwLock<L>, read: impl FnOnce(&L
     last.clone()
 }
 
+/// The menu-bar status, with the last failed check appended (a busy provider is no longer retried,
+/// so the user needs to see why no underline came).
+fn with_check_error(line: String, err: Option<&str>) -> String {
+    match err {
+        Some(e) => format!("{line} · Last check failed: {}", e.chars().take(60).collect::<String>()),
+        None => line,
+    }
+}
+
 /// A check result still applies: its sentence is still in the field (selection results carry their
 /// own offset). A later result for an edited sentence would mark stale offsets.
 fn current(value: &str, r: &CheckResult) -> bool {
@@ -574,7 +583,8 @@ impl Agent {
         // Results and status from async tasks.
         let (results, rewrites, status, actions) = {
             let mut u = self.shared.ui.lock().unwrap();
-            (std::mem::take(&mut u.results), u.rewrites.take(), u.status_line.clone(), std::mem::take(&mut u.actions))
+            let status = with_check_error(u.status_line.clone(), u.check_error.as_deref());
+            (std::mem::take(&mut u.results), u.rewrites.take(), status, std::mem::take(&mut u.actions))
         };
         let (paused, denylist, debounce) = self.settings();
         let trusted = ax::trusted(false);
@@ -739,6 +749,7 @@ impl Agent {
             if std::env::var("MYPAL_DEBUG").is_ok() {
                 eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|r| r.mistakes.iter().chain(&r.more).map(|s| &s.original).collect::<Vec<_>>()));
             }
+            shared.ui.lock().unwrap().check_error = res.as_ref().err().map(|e| format!("{e:#}"));
             let r = res.unwrap_or_default();
             // Mistakes show at once; suggestions follow as a second result (a sentence edited
             // meanwhile drops them, see `add_marks`).
@@ -1405,6 +1416,14 @@ mod tests {
         assert!(contains(screens[1], b.origin.x, b.origin.y) && contains(screens[1], b.origin.x + w - 1.0, b.origin.y + h - 1.0));
         // Scrolled out of its scroll view: no badge.
         assert!(badge_place(rect(100.0, 100.0, 400.0, 200.0), Some(rect(0.0, 400.0, 800.0, 300.0)), &screens, 900.0, 2).is_none());
+    }
+
+    #[test]
+    fn a_failed_check_shows_in_the_menu_bar_status() {
+        assert_eq!(with_check_error("Stack OK".into(), None), "Stack OK");
+        let l = with_check_error("Stack OK".into(), Some("Google Gemini /chat/completions: HTTP 503 Service Unavailable: {long body}"));
+        assert!(l.starts_with("Stack OK · Last check failed: Google Gemini"), "{l}");
+        assert!(l.chars().count() < 120, "{l}");
     }
 
     #[test]

@@ -62,6 +62,8 @@ pub struct UiState {
     pub rewrites: Option<(u64, Vec<String>)>,
     pub status_line: String,
     pub stack_ok: bool,
+    /// Why the last background check failed (cleared by the next success): typing has no error view.
+    pub check_error: Option<String>,
     /// What the agent sees right now (GET /api/agent): permission, app, marks and their rects.
     pub agent: serde_json::Value,
     /// Card actions requested over the API (automation/tests): (action, index).
