@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "mypal-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2375,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "mypal-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mypal-core",
  "tauri",
@@ -2385,7 +2385,7 @@ dependencies = [
 
 [[package]]
 name = "mypal-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
