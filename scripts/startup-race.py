@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The agent must not answer the API before the tables exist (the "table mistakes does not exist" error).
+"""Two start-up and shutdown rules of the agent:
+ - it does not answer the API before the tables exist (the "table mistakes does not exist" error);
+ - SIGTERM stops the ChironDB it started (none is left listening).
 
     scripts/startup-race.py [AGENT_BINARY] [TRIALS]      (default: target/debug/mypal-agent, 10)
 
@@ -27,6 +29,7 @@ def free_db():
     time.sleep(0.7)
 
 
+free_db()  # a ChironDB still shutting down from an earlier run would be reused, not started
 bad = 0
 for t in range(trials):
     home = tempfile.mkdtemp(prefix="mypal-race-")
@@ -47,9 +50,13 @@ for t in range(trials):
     if " 200" not in first.split("\r\n")[0]:
         bad += 1
         print(f"trial {t}: first request failed: {first.split(chr(13) + chr(10) + chr(13) + chr(10), 1)[-1][:140]}")
-    p.send_signal(signal.SIGTERM)  # headless stops on Ctrl-C only: the ChironDB is stopped below
+    p.send_signal(signal.SIGTERM)
     p.wait()
+    time.sleep(1.5)  # ChironDB shuts down cleanly after the agent has gone
+    if subprocess.run(f"lsof -nP -iTCP:{DB} -sTCP:LISTEN -t", shell=True, capture_output=True).stdout.strip():
+        bad += 1
+        print(f"trial {t}: ChironDB still running after SIGTERM")
     free_db()
     shutil.rmtree(home, ignore_errors=True)
-print(f"{trials} trials, {bad} failed first requests")
+print(f"{trials} trials, {bad} failures")
 sys.exit(1 if bad else 0)

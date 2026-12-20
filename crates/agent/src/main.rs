@@ -140,6 +140,18 @@ fn main() -> anyhow::Result<()> {
         chirondb: Mutex::new(chirondb),
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    // SIGTERM (kill, logout) skips Quit: stop the ChironDB this agent started, or it outlives us.
+    #[cfg(unix)]
+    {
+        let s = shared.clone();
+        rt.spawn(async move {
+            if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                term.recv().await;
+                let _ = tokio::task::spawn_blocking(move || s.stop_chirondb()).await;
+                std::process::exit(0);
+            }
+        });
+    }
     let port: u16 = std::env::var("MYPAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7410);
     // Tables before the API answers: a view that loads the moment the window opens would otherwise
     // meet "table mistakes does not exist". A ChironDB that is down is left to the health loop.
