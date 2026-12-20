@@ -3,15 +3,23 @@
 const token = document.querySelector<HTMLMetaElement>('meta[name="mypal-token"]')?.content ?? ''
 
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
-    headers: { 'content-type': 'application/json', ...(token ? { 'x-mypal-token': token } : {}) },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    signal: init.signal,
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error((data as { error?: string }).error ?? `HTTP ${res.status}`)
-  return data as T
+  for (let tries = 0; ; tries++) {
+    const res = await fetch(`/api${path}`, {
+      method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
+      headers: { 'content-type': 'application/json', ...(token ? { 'x-mypal-token': token } : {}) },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: init.signal,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (res.ok) return data as T
+    const error = (data as { error?: string }).error ?? `HTTP ${res.status}`
+    // The agent creates the tables right after ChironDB starts; a read that came first gets another try.
+    if (init.body === undefined && error.includes('undefined_table') && tries < 5) {
+      await new Promise((r) => setTimeout(r, 1000))
+      continue
+    }
+    throw new Error(error)
+  }
 }
 
 export interface Span { offset: number; length: number; original: string; correction: string; category: string; explanation: string; language: string; sentence: string; at: number }

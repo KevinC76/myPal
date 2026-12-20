@@ -141,6 +141,12 @@ fn main() -> anyhow::Result<()> {
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let port: u16 = std::env::var("MYPAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7410);
+    // Tables before the API answers: a view that loads the moment the window opens would otherwise
+    // meet "table mistakes does not exist". A ChironDB that is down is left to the health loop.
+    let schema = rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(10), shared.pal.read().await.apply_schema()).await });
+    if !matches!(schema, Ok(Ok(()))) {
+        eprintln!("myPal agent: schema not applied yet, the health loop retries");
+    }
     let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)))?;
     eprintln!("myPal agent: http://127.0.0.1:{port} (UI from {})", shared.ui_dir.display());
     let app = api::router(shared.clone());
@@ -210,7 +216,8 @@ async fn health_loop(s: Arc<Shared>) {
             u.status_line = line;
             u.stack_ok = chiron && meridian;
         }
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        // Until the tables exist, try again soon: a view that failed on them is waiting.
+        tokio::time::sleep(std::time::Duration::from_secs(if ready.is_some() { 5 } else { 1 })).await;
     }
 }
 
