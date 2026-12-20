@@ -74,7 +74,7 @@ impl Default for Config {
             .iter()
             .map(|s| s.to_string())
             .collect(),
-            debounce_ms: 800,
+            debounce_ms: 500,
             paused: false,
             tab_accepts: true,
             suggest_sentences: true,
@@ -153,6 +153,11 @@ mod tests {
         std::env::remove_var("MYPAL_HOME");
         std::env::set_var("APPDATA", r"C:\x");
         assert_eq!(super::home(), std::path::PathBuf::from(r"C:\x\mypal"));
+    }
+
+    #[test]
+    fn checks_after_half_a_second_of_quiet_by_default() {
+        assert_eq!(super::Config::default().debounce_ms, 500);
     }
 
     #[test]

@@ -267,6 +267,9 @@ fn badge_rect(field: CGRect, bounds: CGRect, (w, h): (f64, f64)) -> CGRect {
 
 /// `read` of the value behind `lock`, kept in `last`; `last` itself while a writer holds the lock.
 /// The main thread never waits for the lock.
+/// How long the user must stop typing before an unfinished last sentence is checked.
+const TAIL_IDLE: Duration = Duration::from_secs(2);
+
 fn read_or_last<L, T: Clone>(lock: &tokio::sync::RwLock<L>, read: impl FnOnce(&L) -> T, last: &mut T) -> T {
     if let Ok(v) = lock.try_read() {
         *last = read(&v);
@@ -679,9 +682,12 @@ impl Agent {
         }
         let idle = self.last_change.elapsed() >= Duration::from_millis(debounce);
         if idle && self.shared.inflight.load(Ordering::SeqCst) == 0 {
-            let fresh: Vec<String> = text::sentences(&value)
+            // Finished sentences after the debounce; an unfinished one (no final punctuation, as in a
+            // chat box) only after a longer pause, so half-typed text is not sent.
+            let tail = self.last_change.elapsed() >= TAIL_IDLE.max(Duration::from_millis(debounce));
+            let fresh: Vec<String> = text::finished_sentences(&value, tail)
                 .into_iter()
-                .map(|(_, s)| s.to_string())
+                .map(str::to_string)
                 .filter(|s| s.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !self.checked.contains(s))
                 .collect();
             for s in fresh {
