@@ -719,40 +719,28 @@ impl Agent {
         let gen = self.gen;
         shared.inflight.fetch_add(1, Ordering::SeqCst);
         self.rt.spawn(async move {
-            let res = shared.pal.read().await.check(&sentence).await;
-            if std::env::var("MYPAL_DEBUG").is_ok() {
-                eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|v| v.iter().map(|s| &s.original).collect::<Vec<_>>()));
-            }
-            let checked = res.is_ok();
-            let spans = res.unwrap_or_default();
-            // Mistakes show at once; the suggestions below are slower and come as a second result.
-            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence: sentence.clone(), spans: spans.clone(), base });
-            shared.inflight.fetch_sub(1, Ordering::SeqCst);
-            if base.is_some() {
-                return;
-            }
             let (suggest, words) = {
                 let p = shared.pal.read().await;
                 (p.cfg.suggest_sentences, p.cfg.suggest_words)
             };
-            let mut more = vec![];
-            // Better words come from the check's mistakes so they never overlap one (F1-AC12); a
-            // failed check gives none, so no better word can sit on an unseen mistake.
-            if words && checked {
-                if let Ok(w) = shared.pal.read().await.better_words(&sentence, &spans).await {
-                    more.extend(w);
-                }
+            // One request per sentence: mistakes, better words and a clearer sentence come in one
+            // reply. The selection hotkey (`base`) needs only the mistakes.
+            let res = if base.is_some() {
+                shared.pal.read().await.check(&sentence).await.map(|mistakes| mypal_core::writing::Review { mistakes, more: vec![] })
+            } else {
+                shared.pal.read().await.review(&sentence, words, suggest).await
+            };
+            if std::env::var("MYPAL_DEBUG").is_ok() {
+                eprintln!("check {sentence:?} (gen {gen}): {:?}", res.as_ref().map(|r| r.mistakes.iter().chain(&r.more).map(|s| &s.original).collect::<Vec<_>>()));
             }
-            // Also when the check found mistakes: small models flag correct words, so a sentence
-            // rarely comes back clean. A fix inside it later drops this suggestion (its text changed).
-            if suggest {
-                if let Ok(Some(better)) = shared.pal.read().await.better_sentence(&sentence).await {
-                    more.push(better);
-                }
-            }
-            if !more.is_empty() {
+            let r = res.unwrap_or_default();
+            // Mistakes show at once; suggestions follow as a second result (a sentence edited
+            // meanwhile drops them, see `add_marks`).
+            shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence: sentence.clone(), spans: r.mistakes, base });
+            shared.inflight.fetch_sub(1, Ordering::SeqCst);
+            if !r.more.is_empty() {
                 // shortcut: a sentence fixed before this arrives gets no suggestions (it is not re-checked).
-                shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans: more, base });
+                shared.ui.lock().unwrap().results.push(CheckResult { gen, sentence, spans: r.more, base });
             }
         });
     }
